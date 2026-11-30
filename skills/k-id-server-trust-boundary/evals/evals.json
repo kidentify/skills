@@ -4,13 +4,14 @@
     {
       "id": 1,
       "prompt": "Where do I put the k-ID API key, and how do I call k-ID from our Next.js app?",
-      "expected_output": "Server-only env var (no NEXT_PUBLIC_ prefix), a single proxy route that forwards allowlisted paths to k-ID with the bearer auth header; clients never call game-api.k-id.com directly.",
+      "expected_output": "Server-only env vars (KID_API_KEY, KID_API_BASE_URL including /api/v1, KID_WEBHOOK_SECRET), no client-exposed prefixes. The client calls purpose-built server routes, or a catch-all proxy only with an in-code allowlist of path + method, explicit GET query forwarding, caller authentication, and sessionId / challengeId injected from a server-side store bound to the app user.",
       "assertions": [
-        "API key is placed in a server-only env var (e.g. KID_API_KEY) with no client-exposed prefix like NEXT_PUBLIC_",
-        "Response describes a server proxy route (or API route) that forwards requests to k-ID",
-        "Bearer auth header is set server-side",
-        "Response recommends an allowlist of proxied paths for production",
-        "Response notes clients never call game-api.k-id.com directly"
+        "API key is read from a server-only environment variable with no NEXT_PUBLIC_ (or similar) prefix",
+        "The base URL includes /api/v1",
+        "Any proxy sample contains the allowlist in the code itself, not only in prose",
+        "Any proxy sample handles GET with query parameters, not only POST bodies",
+        "The server route authenticates the caller before calling k-ID",
+        "sessionId / challengeId come from a server-side store for the logged-in user, not from the request"
       ]
     },
     {
@@ -32,6 +33,17 @@
         "Response treats missing permission as false (not true)",
         "Response returns 403 for unauthorized, 401 only for unauthenticated",
         "Response does NOT suggest client-side-only enforcement as sufficient"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Our privileged route reads { sessionId } from req.json(), fetches the k-ID session, and checks the permission. Our test that a session without the permission gets 403 passes. Are we safe?",
+      "expected_output": "No. The route proves only that the submitted k-ID session has the permission, not that it belongs to the caller; a user who sends another user's valid sessionId gets their permissions. Bind sessionId to the app user server-side at the age gate / challenge pass, read it from that store, and add a test that a valid but foreign sessionId doesn't authorize.",
+      "assertions": [
+        "Response identifies trusting a client-supplied sessionId as the vulnerability",
+        "Response binds the k-ID session to the authenticated app user in a server-side store",
+        "Response adds a validation step: a valid sessionId belonging to another user must not authorize",
+        "Response keeps the missing-permission-means-false rule"
       ]
     }
   ]

@@ -62,14 +62,15 @@
     },
     {
       "id": 6,
-      "prompt": "How do we get the verification result back to our Android app after the Custom Tab closes?",
-      "expected_output": "Use the redirectUrl deep link. On the server, generate the widget URL (for example /widget/generate-e2e-url or /age-verification/perform-access-age-verification) with options.redirectUrl set to a deep link the app owns (myapp://verification-complete). Register a matching intent filter in AndroidManifest.xml. When the widget completes, the Custom Tab redirects to the deep link with verificationId/sessionId and result as query parameters. Verify server-side via /age-verification/get-status (AgeKit+) or /session/get (CDK) — don't trust the query params alone. DOM postMessage only works in WebView, not Custom Tabs.",
+      "prompt": "How do we get the age check result back to our Android app after the Custom Tab closes?",
+      "expected_output": "Use a redirect deep link. The server sets options.redirectUrl on /session/upgrade (or options.playerAgeAssurance.redirectUrl on /age-gate/check, options.redirectUrl on widget URLs) to a deep link the app owns. Register an intent filter. k-ID appends challengeId, productId, sessionId (on PASS), status, and type. The app asks its server, which confirms via Challenge.StateChange or /challenge/get-status and reads /session/get. DOM messages don't reach the app from Custom Tabs.",
       "assertions": [
-        "Response recommends options.redirectUrl as the mechanism",
-        "Response mentions generating the widget URL server-side with redirectUrl set",
-        "Response mentions registering an intent filter / deep link handler in the Android app",
-        "Response mentions verifying the result server-side via /session/get or /age-verification/get-status",
-        "Response notes that DOM postMessage does not work with Custom Tabs"
+        "Response uses a redirect URL deep link as the mechanism",
+        "Response sets the redirect URL server-side, naming the right field for the call",
+        "Response registers an intent filter / deep link handler in the Android app",
+        "Response confirms the result server-side via Challenge.StateChange or /challenge/get-status, then /session/get",
+        "Response notes DOM messages don't work with Custom Tabs",
+        "Response does not reference /age-verification/get-status or AgeKit+"
       ]
     }
   ]

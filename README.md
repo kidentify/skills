@@ -19,65 +19,68 @@ Canonical reference for API shapes and endpoints remains
 [`docs.k-id.com`](https://docs.k-id.com). These skills encode integration
 patterns, compliance invariants, and known pitfalls — not API documentation.
 
-## Two integration shapes
+## One integration: the k-ID CDK
 
-The skills cover both k-ID integration shapes. Use whichever matches
-your product.
+Every k-ID integration these skills build is a **CDK integration**: an
+age gate creates a k-ID session, the session carries per-feature
+permissions, and k-ID's compliance engine decides when a user needs
+parental consent or has to prove their age.
 
-- **Shape A — Full sessioned integration.** Age gate → session →
-  (consent | verification | threshold) → permissions. For games,
-  social platforms, and multi-feature apps that need persistent
-  per-user state and multiple gated features.
-- **Shape B — Standalone AgeKit+.** One call to the age-verification
-  endpoint, no session, no permission-management UI. For 18+ sites
-  (UK OSA), age-restricted downloads, AU social-media minimum-age
-  checks, or any single age-proof decision.
+**Age gate → (parental consent | product-level age assurance) →
+session → permissions → (parental consent | feature-level age
+assurance) per feature.**
 
-The router skill detects which shape applies from the user's request.
+### Age assurance with Adaptive Access
 
-## Two UI approaches within Shape A
+[Adaptive Access](https://docs.k-id.com/concepts/adaptive-access) is how
+the CDK runs age assurance. k-ID decides when a user must prove their
+age, runs the check, and saves the result on the session. The app reads
+permissions; it never decides who must verify.
 
-Within Shape A, there is a second choice: **custom UX workflows**
-(build the UI, call the APIs) or **widgets** (pre-built k-ID iframes).
+- **Product-level age assurance** asks at the age gate: `/age-gate/check`
+  returns `CHALLENGE_AGE_GATE_AGE_ASSURANCE`, and k-ID creates the
+  session after the user passes. For products where the whole product
+  needs proof of age.
+- **Feature-level age assurance** asks when the user reaches a protected
+  feature: the permission carries a `verifiedAgeThreshold`, and
+  `/session/upgrade` returns `CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE`.
+  For products where only some features need a verified age (Brazil
+  loot boxes and targeted ads, UK OSA 18+ features).
 
-- **Custom UX workflows** (the default). Build the age gate and
-  consent UI yourself and call `/age-gate/check`,
-  `/challenge/send-email`, etc. directly. Produces the best-looking,
-  most brand-integrated experience, renders inline (no iframe), and
-  works on every platform k-ID supports — including Unity WebGL,
-  consoles, and native desktop apps where iframes aren't practical.
-  Recommended for production integrations.
-- **Widgets** (fast-path fallback). k-ID publishes drop-in widgets
-  for the age gate, the end-to-end flow (age gate + parental consent
-  + data notices + permissions + preferences), manage-permissions
-  upgrades, and data notices. They carry built-in
-  jurisdiction-appropriate age collection, initiate parental-consent
-  challenges automatically, and emit DOM events
-  (`Widget.AgeGate.Result`, `Widget.AgeGate.Challenge`) to the parent
-  window. Choose when the integration must be small, simple, and as
-  fast as possible to ship — proofs of concept, internal tools,
-  early-stage games.
+Both are turned on per market in Compliance Studio, and the integration
+code stays the same when the settings change.
 
-The `k-id-age-gate` and `k-id-consent-and-challenges` skills cover
-both approaches — the router picks the right pattern from the user's
-intent. See
+### Two UI approaches
+
+- **Custom UX** (the default). Build the age gate, consent screen, and
+  permission UI yourself and call `/age-gate/check`,
+  `/challenge/send-email`, `/session/upgrade`, and the rest from your
+  server. Renders inline, matches the product, and works on every
+  platform k-ID supports, including Unity, consoles, and native desktop
+  apps where iframes aren't practical.
+- **Widgets** (fast-path fallback). k-ID's drop-in widgets for the age
+  gate and the end-to-end flow (age gate + parental consent + data
+  notices + permissions + preferences). Choose them when the integration must be small and fast to
+  ship.
+
+The router picks the right pattern from the user's intent. See
 [Choose integration](https://docs.k-id.com/get-started/choose-integration)
 for the canonical comparison.
 
 ## What's in here
 
-Eight skills, designed to work together:
+Eight k-ID integration skills, designed to work together:
 
 | Skill | Purpose |
 |---|---|
-| `k-id-integration` | Router. Picks the right shape and sibling skill(s) based on the user's request. |
-| `k-id-age-gate` | Entry point for **Shape A** — `/age-gate/check`, jurisdiction detection, correct age-appropriate defaults. |
-| `k-id-consent-and-challenges` | **Shape A** only — GUARDIAN-managed parental consent flow for minors (QR + OTP + email) and challenge polling. |
-| `k-id-age-verification` | Age verification and assurance for **both shapes** — standalone AgeKit+ (Pattern 1), unverified-adult in a session (Pattern 2), and per-permission threshold (Pattern 3, UK OSA 18+, Brazil ECA Digital, Australia social media age). |
-| `k-id-sessions-and-permissions` | **Shape A** only — live permission propagation, `/session/upgrade`, permission-gated UI controls, `verifiedAgeThreshold` handling. |
-| `k-id-webhooks` | Webhook signature verification and event handling. Relevant to both shapes. |
-| `k-id-server-trust-boundary` | Companion skill: API key placement, server proxy, pre-flight checks. Required for both shapes. |
-| `k-id-mobile-native` | Companion skill: iOS/Android/Unity platform age signals and deep links. |
+| `k-id-integration` | Router. Picks custom UX or widgets and the right sibling skills, and chooses product-level or feature-level Adaptive Access. |
+| `k-id-age-gate` | Entry point: `/age-gate/get-requirements`, `/age-gate/check`, jurisdiction detection, platform age signals, and every outcome, including the product-level age assurance challenge. |
+| `k-id-consent-and-challenges` | Parental consent for minors (QR + OTP + email + direct link), guardian upgrade challenges, and top-level challenge polling. |
+| `k-id-age-verification` | Age assurance with Adaptive Access: product-level checks at the age gate and feature-level checks for `verifiedAgeThreshold` permissions (UK OSA 18+, Brazil ECA Digital, Australia social media age), plus result handling and recovery. |
+| `k-id-sessions-and-permissions` | Rendering and enforcing `session.permissions`, `/session/upgrade` routing by challenge type, permission discovery, and session refresh. |
+| `k-id-webhooks` | Webhook signature verification, at-least-once handling, and `Challenge.StateChange` / `Session.*` event handlers. |
+| `k-id-server-trust-boundary` | Companion: API key placement, purpose-built server routes or an allowlisted proxy, k-ID sessions bound to the app's user, pre-flight checks. |
+| `k-id-mobile-native` | Companion: iOS / Android / Unity platform age signals, system-browser surfaces for AgeKeys, and deep-link returns. |
 
 ### Neimo MCP skills (prefix `neimo-`)
 

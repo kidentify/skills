@@ -1,110 +1,124 @@
 ---
 name: k-id-age-verification
-description: "Implements k-ID age verification and assurance for all three CDK patterns: (1) standalone AgeKit+ with no session (single age-proof — UK OSA 18+, age-restricted downloads, Australia social-media minimum age), (2) unverified-adult verification after the gate in a sessioned integration, (3) per-permission threshold verification (Brazil ECA Digital loot-boxes / targeted ads, UK OSA 18+, Australia social media, any verifiedAgeThreshold regime). Covers /age-verification/perform-access-age-verification (with or without sessionId), /session/upgrade returning CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE, iframe modal (never window.open), in-app prompt, new-tab return-path detection (server poll + BroadcastChannel + visibility wake), result via webhook or polling, race-free session update. References AgeKit+ waterfall and ConnectID. Use for AgeKit+, unverified sessions, verifiedAgeThreshold, highly effective age assurance, or \"user verified but app never unlocked\". Not the initial gate or consent (see sibling skills)."
+description: "Implements age assurance in a k-ID CDK integration with Adaptive Access: k-ID decides when a user must prove their age, runs the check, and saves the result on the session. Covers product-level age assurance (/age-gate/check returns CHALLENGE_AGE_GATE_AGE_ASSURANCE, k-ID creates the session after a pass) and feature-level age assurance (permissions with verifiedAgeThreshold, /session/upgrade returns CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE). Presenting challenge.url (iframe with camera/payment/WebAuthn allow, system browser, QR), redirect URLs, confirming results server-side with Challenge.StateChange or /challenge/get-status, reusing ageVerification, and recovery for users stuck below a minimum age. Use for UK OSA 18+, Brazil ECA Digital loot boxes and targeted ads, Australia social media age, adults-only products, or \"user verified but the feature never unlocked\". Not for the initial gate or parental consent."
 license: Apache-2.0
 metadata:
-  version: "1.0.1"
+  version: "2.0.0"
   vendor: k-ID
 ---
 
-# k-ID Age Verification and Age Assurance
+# k-ID Age Assurance with Adaptive Access
 
-This skill covers **age assurance** — proving a user's age (or that
-they're above a required age) to the standard a regulator requires.
-Three concrete patterns show up in k-ID integrations:
+[Adaptive Access](https://docs.k-id.com/concepts/adaptive-access) is how
+the CDK runs age assurance. k-ID decides when a user must prove their
+age (at the age gate, at a protected feature, or not at all), runs the
+check on its hosted page, and saves the result on the user's session.
+Your app does three things: present the challenge, confirm the outcome
+on the server, and read the session's permissions.
 
-1. **Standalone AgeKit+** (no session). The product only needs to
-   prove age once, for one decision, with no persistent k-ID session
-   and no permission state. Typical for 18+ sites under UK
-   OSA, age-restricted downloads, Australia social media minimum-age
-   checks, or a single high-risk action. Call
-   `/age-verification/perform-access-age-verification` **without** a
-   `sessionId`, render the returned URL in an iframe, act on the
-   result via webhook or `GET /age-verification/get-status`.
-2. **Unverified-adult in a sessioned integration.**
-   `/age-gate/check` returns an adult session with
-   `ageVerificationStatus === 'unverified'`. The session exists but
-   privileged permissions are withheld until the user completes
-   verification. Common for COPPA-style "prove you're not a minor"
-   gates layered on top of a full k-ID integration.
-3. **Per-permission threshold verification** (in a sessioned
-   integration). A specific permission carries a
-   `verifiedAgeThreshold` (for example `18` for Brazil ECA Digital
-   loot-boxes / targeted ads, `12` for Brazil direct marketing, `18`
-   for UK OSA 18+ permissions, `16` for Australia social
-   media). `/session/upgrade` returns a
-   `CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE`. The whole session
-   isn't locked — just that one feature.
-
-All three patterns use the same verification UX primitives (iframe
-modal, detection strategies, result via webhook or polling) and the
-same k-ID age-assurance methods (ID document, facial age estimation,
-AgeKey, credit card, email age estimation, regional providers such
-as ConnectID in Australia and Singpass in Singapore). The "highly
-effective age assurance" standard from UK OSA maps to the same
-endpoints — method selection happens server-side based on
-jurisdiction and Compliance Studio configuration, not in client
-code.
+Your app **never decides who must verify** and **never interprets a
+verification result**. Methods, facial age estimation margins, and
+market thresholds all live at k-ID and in Compliance Studio.
 
 ## When to use
 
 Use this skill when the user is:
 
-- Adding standalone AgeKit+ age assurance to an 18+ site,
-  age-restricted download, or single high-risk action (Shape B of
-  the router's two integration shapes).
-- Building the in-app verification prompt that asks a user to
-  verify inside a sessioned integration.
-- Calling `/age-verification/perform-access-age-verification` or
-  `/age-verification/get-status` in either shape.
-- Handling `CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE` returned by
-  `/session/upgrade` for a `verifiedAgeThreshold` permission.
-- Implementing polling, webhook handling, or BroadcastChannel
-  detection for when the user completes verification.
-- Meeting "highly effective age assurance" requirements under the UK
-  Online Safety Act, or equivalent thresholds under Brazil ECA
-  Digital or Australia's social media age rules.
-- Diagnosing reports like "user verified but the app never
-  unlocked the feature" or "webhook fired but our app never
-  received it".
+- Handling `CHALLENGE_AGE_GATE_AGE_ASSURANCE` from `/age-gate/check`
+  (product-level: proof before entry, for example an adults-only app).
+- Unlocking a permission that carries a `verifiedAgeThreshold`, or
+  handling `CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE` from
+  `/session/upgrade` (feature-level: Brazil ECA Digital loot boxes and
+  targeted ads, UK Online Safety Act 18+ features, Australia social
+  media minimum age).
+- Presenting a k-ID age assurance URL in an iframe, a mobile system
+  browser, or a QR handoff, and detecting completion.
+- Meeting "highly effective age assurance" or similar requirements.
+  These are configured in Compliance Studio, not in client code.
+- Diagnosing "the user verified but the feature never unlocked".
 
-This skill is the **whole integration** for Pattern 1 (standalone
-AgeKit+). For Patterns 2 and 3 it composes with
-[`k-id-sessions-and-permissions`](../k-id-sessions-and-permissions/SKILL.md).
+Load [`k-id-sessions-and-permissions`](../k-id-sessions-and-permissions/SKILL.md)
+for the feature-level path and
+[`k-id-age-gate`](../k-id-age-gate/SKILL.md) for the product-level
+path.
 
 ## Core steps
 
-### 1. Detect which pattern applies
+### 1. Turn on the entry point in Compliance Studio
 
-**Pattern 1 — Standalone AgeKit+ (no session).** The product has no
-k-ID session, no age gate, no permission-management UI. The trigger
-is a
-user-initiated action: they click a button on an 18+ site,
-attempt an age-restricted download, or tap "verify" on a social
-media sign-up flow. No state to check ahead of time — just call the
-verification endpoint when the user starts the flow. See
-[AgeKit+ overview](https://docs.k-id.com/agekit-plus/overview).
+Both settings live under **Engine & Overrides** > **Edit Global
+Rules**, and each market can override them. See
+[Configure Adaptive Access](https://docs.k-id.com/compliance-studio/adaptive-access).
 
-**Pattern 2 — Unverified adult in a sessioned integration.**
-`/age-gate/check` (or `/session/get`) returns:
+- **Product-level access** (default **No**). Set **Yes** and choose the
+  trigger age; every user who claims that age or older verifies before
+  k-ID creates their session. The trigger age defaults to the market's
+  Civil Age and is never below its Digital Consent Age.
+- **Feature-level access** (default **Yes** for new products; existing
+  products show **No** until changed). With it on, the CDK's market
+  rules give permissions a `verifiedAgeThreshold` where a market needs
+  a verified age. With it off for a market, no permission in that
+  market gets a threshold.
+
+Product-level checks verify everyone at or above the trigger age at
+sign-up, including users who never reach a restricted feature. When
+only some features need a verified age, use feature-level instead.
+
+### 2a. Product-level: handle `CHALLENGE_AGE_GATE_AGE_ASSURANCE`
+
+`/age-gate/check` runs in this order: `PROHIBITED` (market or minimum
+age) → age assurance (product-level on, claimed age at or above the
+trigger age, no trustworthy platform signal already proving it) →
+`PASS` → parental consent. Product-level age assurance never changes
+the parental consent path.
 
 ```json
 {
-  "session": {
-    "sessionId": "...",
-    "ageCategory": "adult",
-    "ageVerificationStatus": "unverified",
-    "permissions": [ /* minor-default permissions */ ]
+  "status": "CHALLENGE",
+  "challenge": {
+    "challengeId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "type": "CHALLENGE_AGE_GATE_AGE_ASSURANCE",
+    "url": "https://family.k-id.com/age-gate/verify?token=..."
   }
 }
 ```
 
-The session has real permission data (minor defaults, not emptiness).
-Treat the app as operational but with a persistent verification
-prompt and locked features until verification completes.
+- **No session yet.** k-ID creates it only after the user passes. Store
+  `challengeId` on your server against the app user.
+- **No `oneTimePassword`.** The URL is a page where the user verifies
+  themselves; don't show the trusted-adult screen.
+- **Redirect URL** for checks that open outside an iframe goes on the
+  age gate request as `options.playerAgeAssurance.redirectUrl`:
 
-**Pattern 3 — Threshold permission (sessioned).** A specific
-permission in `session.permissions` carries a `verifiedAgeThreshold`:
+```json
+POST /api/v1/age-gate/check
+{
+  "jurisdiction": "US-CA",
+  "dateOfBirth": "2001-04-15",
+  "options": {
+    "playerAgeAssurance": { "redirectUrl": "https://mygame.com/age-gate/return" }
+  }
+}
+```
+
+- **On `PASS`**, `Challenge.StateChange` and `/challenge/get-status`
+  carry the new `sessionId`. k-ID sends **no** `Session.Created`
+  webhook for these sessions.
+- **The session reflects the verified age**, not the claimed one. A
+  user who claims 35 and passes facial age estimation at 19 gets a
+  session for a 19-year-old. Permissions with a threshold at or below
+  the proven age are already enabled.
+- **On `FAIL`**, no session exists. Don't let the user in.
+
+The age gate and end-to-end widgets run this check inside the flow;
+`Widget.AgeGate.Result` fires once the flow completes, with the
+`sessionId` on `PASS`.
+
+Reference: [Product-level age assurance](https://docs.k-id.com/cdk/adaptive-access/product-level).
+
+### 2b. Feature-level: unlock a `verifiedAgeThreshold` permission
+
+A permission that needs a verified age carries a threshold:
 
 ```json
 {
@@ -115,292 +129,312 @@ permission in `session.permissions` carries a `verifiedAgeThreshold`:
 }
 ```
 
-The rest of the session is fine — only this feature is locked until
-the user proves they're at or above the threshold. Calling
-`/session/upgrade` with this permission returns
-`CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE` (not the standard
-consent challenge).
+Its state depends on the session's age:
 
-All three patterns feed the same verification UX in steps 2–6. The
-trigger differs; the UX does not.
+| Session age | `managedBy` | `enabled` |
+|---|---|---|
+| Below the permission's minimum age | `PROHIBITED` | `false`; nothing can unlock it |
+| At or above the minimum age, below the threshold | `GUARDIAN` | `true` only after a guardian consents |
+| At or above the threshold, not verified | `PLAYER` | `false`, unless a guardian enabled it before the user reached the threshold |
+| At or above the threshold, verified (age assurance or a verified platform signal) | `PLAYER` | `true` |
 
-### 2. Call `/age-verification/perform-access-age-verification` correctly
+When the minimum age equals the threshold, the permission is never
+`GUARDIAN`; below the threshold it's `PROHIBITED`.
 
-Body shape matters. The age criterion is nested under `criteria`,
-never at the top level. `sessionId` is **optional** — include it for
-Patterns 2 and 3, omit it for Pattern 1.
+When the user chooses the feature, call `/session/upgrade` from your
+server with that permission:
 
-**Pattern 1 — Standalone AgeKit+:**
-
-```http
-POST /age-verification/perform-access-age-verification
-Authorization: Bearer <server-only API key>
-Content-Type: application/json
-
+```json
+POST /api/v1/session/upgrade
 {
-  "jurisdiction": "GB",
-  "criteria": { "ageCategory": "ADULT" }
+  "sessionId": "608616da-4fd2-4742-82bf-ec1d4ffd8187",
+  "requestedPermissions": [{ "name": "loot-boxes-paid-gameplay-impacting" }],
+  "options": { "redirectUrl": "https://mygame.com/upgrade/return" }
 }
 ```
 
-For a specific numeric threshold (alcohol at 21 in the US, 20 in
-Japan, 19 in South Korea), send `criteria.age` instead of
-`ageCategory`:
+Branch on the response:
+
+```ts
+const result = await upgrade.json();
+if (!result.challenge) {
+  // A verified platform signal or the session's existing ageVerification
+  // already covered it, or nothing requested can unlock at this age.
+  return applySession(result.session);
+}
+switch (result.challenge.type) {
+  case 'CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE':
+    await saveChallenge(result.challenge.challengeId, appUserId);
+    return showAgeCheck(result.challenge.url);      // the user, not a parent
+  case 'CHALLENGE_SESSION_UPGRADE':
+    await saveChallenge(result.challenge.challengeId, appUserId);
+    return showParentApproval(result.challenge);    // k-id-consent-and-challenges
+}
+```
+
+Rules for the request:
+
+- **Don't mix.** Requested permissions must all have a
+  `verifiedAgeThreshold` or all lack one. A mixed request returns
+  `400`.
+- **No legal-document options on this path.** `materialChange` and
+  legal-document options return `400` on the age assurance path; they
+  work on the guardian path.
+- **Below the Digital Consent Age, or below every requested
+  threshold**, the request goes to the guardian
+  (`CHALLENGE_SESSION_UPGRADE`).
+- **At or above at least one requested threshold**, it goes to age
+  assurance. Permissions the user is still below the threshold for are
+  left out; request them in a separate call to ask a guardian.
+- **Several thresholds in one call** (for example 16+ and 18+): the
+  user verifies once. The check is judged at the highest requested age,
+  so either every requested permission unlocks or none does; to let a
+  lower-age feature unlock on its own, request it in a separate call.
+  Read each permission's `enabled` afterward, not the challenge status.
+- **Facial age estimation options** go in
+  `options.facialAgeEstimation.passIfOver` and `failIfUnder`. Leave
+  them unset to use k-ID's margins. Neither moves past the age being
+  checked, and product-level checks always use k-ID's margins.
+
+An upgrade only enables permissions you requested. It never enables
+another one and never disables one.
+
+Reference: [Feature-level age assurance](https://docs.k-id.com/cdk/adaptive-access/feature-level).
+
+### 3. Present `challenge.url`
+
+Fetch the challenge only when the user acts (taps "Verify to unlock",
+submits the age gate). Then present the URL in the surface that fits
+the platform:
+
+- **Web**: an iframe in a modal. The `allow` attribute is required for
+  camera (facial age estimation, ID scan), payment, and AgeKey
+  (WebAuthn) methods:
+
+```html
+<iframe
+  src="CHALLENGE_URL"
+  allow="camera;payment;publickey-credentials-get;publickey-credentials-create"
+  style="width:100%;height:100%;border:none">
+</iframe>
+```
+
+- **Mobile**: a system browser (Android Custom Tabs, iOS
+  `ASWebAuthenticationSession` or `SFSafariViewController`) with the
+  redirect URL from step 2. See
+  [`k-id-mobile-native`](../k-id-mobile-native/SKILL.md).
+- **Consoles and TVs**: render the URL as a QR code for the user's
+  phone, and poll from the server.
+
+Never `window.open(url, '_blank')` on the web. iOS Safari blocks the
+popup, and completion detection becomes unreliable.
+
+The modal is a thin frame: a toolbar with a title and a close button,
+then the iframe filling the rest, with no padding or extra copy. The
+k-ID page is the UI.
+
+### 4. Confirm the result on the server
+
+The redirect, the query parameters on it, and DOM messages are UX
+hints. Only two sources are authoritative:
+
+- The [`Challenge.StateChange`](https://docs.k-id.com/events/webhooks/event-types/challenge-statechange)
+  webhook (recommended). See [`k-id-webhooks`](../k-id-webhooks/SKILL.md).
+- [`GET /challenge/get-status?challengeId=...`](https://docs.k-id.com/api/endpoints/get-challenge-status)
+  from your server: `PENDING`, `IN_PROGRESS`, `PASS`, or `FAIL`.
+
+DOM messages the hosted page posts to the parent window:
+
+| Entry point | Message | Use |
+|---|---|---|
+| Product-level (`CHALLENGE_AGE_GATE_AGE_ASSURANCE`) | `Verification.Result` | Close the iframe |
+| Feature-level (`CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE`) | `Challenge.StateChange` | Close the iframe |
+
+Check `event.origin` ends with `.k-id.com` before reading a message.
+After closing, ask your server for the result; don't grant anything
+from the message.
+
+Redirects append `challengeId`, `productId`, `sessionId` (on `PASS`
+only), `status`, and `type` to your URL. Use them to route the user
+back to the right screen and to know which challenge to check.
+
+`FAIL` can carry a `failureReason`. Accept values you don't recognize;
+k-ID adds new ones without notice.
+
+### 5. Read the session and unlock
+
+After a server-confirmed `PASS`, call
+[`GET /session/get`](https://docs.k-id.com/api/endpoints/get-session)
+once and adopt the result in a single step. Turn features on only from
+each permission's `enabled` value.
+
+The session now carries `ageVerification` (`verifiedAge`,
+`platformName`, `declarationType`, `verificationId`, `verifiedAt`, and
+`verifiedDob` when the method read a date of birth). A later
+`/session/upgrade` for a permission at the same or a lower threshold
+is granted without another challenge, so the user proves their age
+once. You don't need to read `ageVerification` to decide access.
+
+On feature-level `FAIL`, the permission stays locked and the user can
+try again later through another `/session/upgrade`.
+
+### 6. Completion detection in the client
+
+The server owns the result; the client only needs to know when to ask
+for it. Run these together and let the first one win:
+
+1. **Server poll**: the client asks your server every 3–5 seconds while
+   the check is open; your server reads its webhook store or calls
+   `/challenge/get-status`.
+2. **Visibility wake**: poll immediately on `visibilitychange` and
+   `focus`, for users who backgrounded the tab or switched to their
+   phone.
+3. **Close signal**: the DOM message (iframe) or the redirect to your
+   return page (system browser). When the return page opens in another
+   tab, it can notify the app with a `BroadcastChannel` message.
+
+```ts
+const handleDone = useCallback(async () => {
+  if (resolvedRef.current) return;   // three signals can fire together
+  resolvedRef.current = true;
+  setModalOpen(false);               // close before reading state
+  await refreshSessionFromServer();  // one call, one state update
+}, [refreshSessionFromServer]);
+```
+
+## Recovery: a user stuck below a minimum age
+
+A user who entered an age below a permission's minimum age has a
+`PROHIBITED` permission, and `/session/upgrade` can't fix it. For
+player-managed sessions, and guardian-managed sessions with no
+approver linked yet:
+
+1. Start an age appeal with
+   [`POST /age-verification/perform-age-appeal`](https://docs.k-id.com/api/endpoints/perform-age-appeal)
+   and present its URL. Keep the existing session until the appeal
+   passes.
+2. Read the result from the webhook or
+   [`GET /age-verification/get-status`](https://docs.k-id.com/api/endpoints/get-age-verification-status).
+   A pass returns a `verificationId`.
+3. Delete the old session with
+   [`POST /session/delete`](https://docs.k-id.com/api/endpoints/delete-session).
+4. Call `/age-gate/check` with only a `k-id` platform signal, without
+   the earlier age or date of birth (a platform signal never verifies
+   above a declared age, so the old, lower age would win):
 
 ```json
 {
-  "jurisdiction": "US",
-  "criteria": { "age": 21 }
+  "jurisdiction": "BR",
+  "platformAgeSignal": { "name": "k-id", "verificationId": "<from the appeal>" }
 }
 ```
 
-`criteria` takes exactly these two forms: `age` (integer) or
-`ageCategory` (`ADULT` or `DIGITAL_YOUTH_OR_ADULT`). There is no
-`minimumAge` field — `criteria.minimumAge` and an empty `criteria`
-both return 400 `INVALID_INPUT` "age or age category is required".
-
-Add optional fields when useful:
-
-- `subject.email` to reuse a prior k-ID verification result if one
-  exists for that email (avoids asking the user again).
-- `subject.claimedAge` if your product already collected a claimed
-  age and wants to inform age estimation.
-- `subject.id` (temporary session ID or hashed user ID) to correlate
-  multiple attempts for the same user across methods.
-- `options.redirectUrl` if verification will open in a browser or
-  webview rather than an iframe — k-ID redirects there with
-  `verificationId` and `result` query params on completion.
-
-**Patterns 2 and 3 — In a sessioned integration:**
-
-```http
-POST /age-verification/perform-access-age-verification
-Authorization: Bearer <server-only API key>
-Content-Type: application/json
-
-{
-  "sessionId": "...",
-  "jurisdiction": "US",
-  "criteria": { "ageCategory": "ADULT" }
-}
-```
-
-Top-level `age` or `ageCategory` are rejected with 400 in either
-shape. Both live inside `criteria`.
-
-Response always includes `id`, `url`, and `shortUrl`. Treat
-`shortUrl` as opaque; don't rebuild or re-shorten the full `url`.
-For full shape see
-[`docs.k-id.com/api/endpoints/perform-access-age-verification`](https://docs.k-id.com/api/endpoints/perform-access-age-verification).
-
-### 3. Show the verification in an iframe modal — never a new tab
-
-```tsx
-<Modal width={480} heightClamp="min(720px, calc(100vh - 48px))">
-  <Toolbar title="Verify your age" onClose={...} />
-  <iframe src={verification.url} style={{ flex: 1, border: 'none' }} />
-</Modal>
-```
-
-The iframe content **is** the UI. No padding around it, no ornamental
-header, no explanatory copy in your modal. Thin toolbar with title and
-close (`x`) only.
-
-Never `window.open(verification.url, '_blank')`. Two reasons:
-
-1. On iOS Safari, popup windows are aggressively blocked and the
-   verification never starts.
-2. Even when the popup works, detection becomes a polling nightmare
-   (see step 5).
-
-### 4. Entry component — owns its own state
-
-In a sessioned integration this is the verification prompt (a
-banner or card) that offers "Verify to unlock". In a standalone
-integration it's whatever button or CTA triggers verification (an
-18+ access gate, a
-download button, a social sign-up step). Either way:
-
-- **Fetch the URL on-demand** when the modal opens — never pre-fetch
-  on parent mount. Pre-fetched URLs go stale across sessions and
-  cause multiple simultaneous fetches.
-- `verifyId` is `useState`, NOT `useRef`. The polling `useEffect`
-  depends on it, and `useRef` mutations do not trigger the effect to
-  re-run.
-- Use a `cancelled` flag in the `useEffect` cleanup for in-flight
-  request cancellation. Do not add a `fetchingRef` guard — it blocks
-  re-fetch on modal close-then-reopen.
-- The create-verification call is server-side. The browser must
-  never see the API key.
-
-### 5. Detect completion — three strategies in parallel
-
-Modal iframe completion can be detected via `postMessage`, but this is
-a **hint**, not authoritative. Always back it with a server poll.
-
-When the experience is in a new tab (fallback when iframes are blocked,
-for example some enterprise setups), use all three:
-
-1. **Server poll** of `GET /age-verification/get-status?id=<id>` every
-   3–5 seconds.
-2. **BroadcastChannel** from the k-ID return page back to the app.
-   The return page sends a message; the app listens at the top
-   level (same place as the polling loop).
-3. **Visibility wake** — poll immediately on `visibilitychange` and
-   `focus` when the user returns to the app tab.
-
-`get-status` uses query param `id`, NOT `verificationId`. The
-wrong param is rejected with 400 and an empty body.
-
-### 6. Post-verify — act on the result, race-free
-
-On completion the handler is always idempotent and closes the modal
-before acting on the result:
-
-```ts
-const handleSuccess = useCallback(async () => {
-  if (resolvedRef.current) return;
-  resolvedRef.current = true;
-  setModalOpen(false);
-  await onVerified();
-}, [onVerified]);
-```
-
-What `onVerified` does depends on the pattern.
-
-- **Pattern 1 — Standalone AgeKit+.** `onVerified` reads the result
-  (PASS / FAIL) from `/age-verification/get-status?id=<id>` or from
-  the webhook payload your backend received, and either grants
-  access or shows the failure state. There is no session to refresh.
-- **Patterns 2 and 3 — Sessioned.** `onVerified` calls
-  `GET /session/get` once and adopts the updated session in a single
-  step. Do **not** split this into two calls (for example a local
-  "clear unverified flag" followed by a network "refresh session") —
-  they race and the stale state wins a meaningful fraction of the
-  time.
+For guardian-managed sessions with an approver linked, use the
+standard guardian flow instead. See
+[the recovery flow](https://docs.k-id.com/cdk/adaptive-access/feature-level#recovery-flow-for-a-player-who-entered-an-age-below-the-threshold).
 
 ## Gotchas
 
-- **`sessionId` is optional, not required.** Include it in Patterns
-  2 and 3 where a k-ID session exists; omit it in Pattern 1
-  (standalone AgeKit+). Many integrators assume it's required
-  because the sessioned examples always show it — forcing a session
-  into a standalone flow adds complexity for nothing.
-- **Body for `perform-access-age-verification` is nested.** All
-  age inputs go under `criteria` (`criteria.ageCategory` or
-  `criteria.age`). Top-level fields are rejected with 400 in every
-  pattern. The numeric field is `age`, not `minimumAge` —
-  `criteria.minimumAge` is also rejected with 400.
-- **`verifiedAgeThreshold` permissions are never `GUARDIAN`-managed.**
-  Parental consent cannot unlock a Brazil loot-box or a UK OSA 18+
-  feature — only a successful age assurance can. A consent
-  challenge against a threshold permission resolves `PASS` but the
-  permission stays locked, so route threshold permissions through
-  `/age-verification/perform-access-age-verification`.
-- **Verification method selection is server-driven.** Do not hardcode
-  "show facial age estimation" or "show ConnectID". The `url`
-  returned by `/age-verification/perform-access-age-verification`
-  already reflects the correct method for the jurisdiction and
-  Compliance Studio configuration. Client code just renders the
-  iframe.
-- **"Highly effective age assurance" (UK OSA) is a Compliance Studio
-  setting, not a client flag.** The skill never hardcodes the OSA
-  standard. The verification URL is generated to meet it when the
-  jurisdiction is `GB` and the permission requires it. Do not filter
-  methods client-side.
-- **`/age-verification/get-status` query param is `id`**, not
-  `verificationId`. Wrong param returns 400 with an empty body.
-- **`window.open` / `target="_blank"` breaks iOS Safari.** Always
-  prefer an iframe modal. Treat new-tab as an enterprise fallback,
-  not the default. If you must use a browser-based flow (no iframe
-  available), set `options.redirectUrl` so k-ID redirects back with
-  `verificationId` and `result` query params.
-- **`verifyId` MUST be `useState`, not `useRef`.** Polling
-  `useEffect` lists it in its dependency array; refs do not cause
-  effects to re-run.
-- **Do not guard the URL fetch with `fetchingRef`.** It blocks
-  legitimate re-fetches when the modal closes and reopens. Use a
-  `cancelled` flag in cleanup instead.
-- **`postMessage` is a hint, not authoritative.** Always back with a
-  server poll against `/age-verification/get-status` or a webhook.
-- **Six known new-tab detection failures**, each seen in real
-  integrations: popup blocked; tab backgrounded; BroadcastChannel
-  unsupported; `window.open` returned `null`; the return page
-  doesn't load before close; the user closes the tab before the
-  webhook fires. The three-strategy approach in step 5 covers all
-  six.
-- **One post-verify path, not two.** Whether you're refreshing a
-  session or acting on a standalone result, run exactly one handler
-  after the idempotency guard fires — never two that could race.
-- **`resolvedRef.current` idempotency guard.** The three detection
-  strategies can all fire at once. Without the guard, you attempt
-  the post-verify step twice and end up with an inconsistent UI.
-- **Close the modal BEFORE acting on the result.** Acting first can
-  cause the UI to redraw with stale state momentarily.
-- **Don't pre-generate verifications.** Create the verification only
-  when the user takes the action that starts the flow — never on
-  page load or modal mount-and-hide. Pre-generation wastes
-  verification counts and breaks k-ID's usage metrics. See
-  [best practices](https://docs.k-id.com/agekit-plus/best-practices#when-to-create-verifications).
-- **Verification URLs expire after 2 weeks.** If a user abandons and
-  returns later, check status first; if the URL is expired, create a
-  new one rather than reusing the stale link.
-- **Zero padding around the iframe.** The k-ID widget owns the
-  visual space. Padding breaks layout and looks off.
-- **`shortUrl` is opaque.** Display it as returned. Don't rebuild
-  the URL, don't re-shorten, don't decode assumed query params.
+- **Branch on `challenge.type`, every time.** Age assurance challenges
+  go to the user. `CHALLENGE_PARENTAL_CONSENT` and
+  `CHALLENGE_SESSION_UPGRADE` go to a trusted adult.
+- **Don't predict the challenge.** `ageAssuranceRequired` from
+  `/age-gate/get-requirements` is a reporting value; it doesn't say
+  whether `/age-gate/check` will return age assurance.
+- **Don't hard-code thresholds or markets.** Read
+  `verifiedAgeThreshold` from the session, or from the `permissions`
+  list in `/age-gate/get-requirements`. They change in Compliance
+  Studio.
+- **Read `managedBy`, don't infer it.** A threshold permission is
+  `GUARDIAN` between its minimum age and its threshold, `PLAYER` at or
+  above the threshold, `PROHIBITED` below the minimum age.
+- **Unlock from `enabled`, not from `status: PASS`.** A pass can leave
+  some requested permissions locked; the permission is the answer.
+- **Product-level sessions arrive on the challenge, not as
+  `Session.Created`.** Store the `sessionId` from `Challenge.StateChange`
+  or `/challenge/get-status`.
+- **Method selection is k-ID's.** Don't filter methods, hard-code
+  "show facial age estimation", or pass method hints from the client.
+  The URL reflects the product's methods and market rules.
+- **A trustworthy platform signal can skip the check.** Send the
+  platform's signal as `platformAgeSignal` on `/age-gate/check` or
+  `/session/upgrade`; a verified signal at or above the age being
+  checked unlocks without a challenge. `xbox` and `meta-horizon`
+  signals never count.
+- **The `allow` attribute is not optional.** Without
+  `camera;payment;publickey-credentials-get;publickey-credentials-create`
+  the iframe can't run facial age estimation, ID scans, or AgeKeys.
+- **Abandoned upgrade checks stay `PENDING`.** They have no deadline
+  and polling doesn't settle them. Stop polling when the user closes
+  the flow or the session is deleted.
+- **Challenge URLs expire.** In live mode, 2 weeks by default (shorter
+  in some markets); in test mode, 7 minutes. Create a new challenge
+  rather than reusing a stale URL.
+- **Create the challenge on the user's action, never on page load.**
+  Pre-generated checks expire unused and distort usage.
+- **One post-verify path.** Guard it with an idempotency ref, close the
+  modal first, and adopt the session from a single `/session/get`.
+- **Keep the challenge ID in reactive state (`useState`), not only a
+  `useRef`.** Effects that poll depend on it and don't re-run on ref
+  changes.
 
 ## Defaults
 
-- Modal: 480px wide, `min(720px, calc(100vh - 48px))` tall, 16px radius.
-- Toolbar: thin (32–40px), title + literal `x` close button.
-- Iframe: `flex: 1`, `border: none`, no background.
-- Poll interval: 3–5 seconds while the modal is open.
-- Wake triggers: `visibilitychange`, `focus`.
-- Retry on transient `/get-status` failures: 2 retries, 2s apart.
+- Web surface: modal, 480px wide, `min(720px, calc(100vh - 48px))`
+  tall, iframe with the full `allow` list and no padding.
+- Mobile surface: Custom Tabs / `ASWebAuthenticationSession` with a
+  deep-link `redirectUrl`.
+- Client poll while open: every 3–5 seconds, plus `visibilitychange`
+  and `focus` wakes.
+- Result source: `Challenge.StateChange` webhook, with
+  `/challenge/get-status` as the fallback.
 
 ## Validation step
 
-Confirm end-to-end on real devices.
+Test in test mode (test challenge URLs expire after 7 minutes).
 
-### Pattern 1 — Standalone AgeKit+
+**Product-level**
 
-1. Calling `/age-verification/perform-access-age-verification` with
-   the target `jurisdiction` and `criteria` (no `sessionId`) returns
-   `id`, `url`, `shortUrl`.
-2. Loading `url` in an iframe lets the user complete verification
-   end-to-end.
-3. After completion, either the webhook your backend registered
-   fires, or `GET /age-verification/get-status?id=<id>` returns the
-   final `PASS` or `FAIL`, and the product acts on it correctly.
-4. The API key is never visible in browser network traffic.
+1. `/age-gate/check` with an age at or above the trigger age returns
+   `CHALLENGE_AGE_GATE_AGE_ASSURANCE` and no session.
+2. After passing the check, the webhook receives `Challenge.StateChange`
+   with `status: PASS` and a `sessionId`, and `/session/get` returns
+   the session with `ageVerification`.
+3. An age below the trigger age isn't asked to verify.
 
-### Patterns 2 and 3 — Sessioned
+**Feature-level**
 
-1. Complete verification via iframe modal — the gated feature
-   unlocks within 10 seconds of the k-ID widget confirming success.
-2. Force the new-tab fallback (iframe blocked by CSP in a test
-   environment) — feature still unlocks via poll or BroadcastChannel.
-3. Backgrounding the app tab during verification and returning —
-   the feature unlocks immediately on focus (visibility wake fires).
-4. `GET /session/get` after verification returns the same
-   `sessionId` with `ageVerificationStatus: "verified"` and the full
-   permissions set.
-5. Hitting the verify banner twice rapidly — exactly one modal opens
-   (idempotency guard works).
+1. The protected permission has `verifiedAgeThreshold` and
+   `enabled: false`.
+2. `/session/upgrade` returns `CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE`;
+   after a pass, `/session/get` shows the permission `enabled: true`
+   and the session has `ageVerification`.
+3. A second `/session/upgrade` for the same permission returns no
+   challenge.
+4. A session below the threshold but at or above the minimum age gets
+   `CHALLENGE_SESSION_UPGRADE` (guardian), not age assurance.
+
+**Both**
+
+1. Closing the modal before finishing, then finishing on another
+   device, still unlocks on focus.
+2. Double-tapping "Verify" opens one modal and creates one challenge.
+3. The API key never appears in browser traffic.
 
 ## Next steps
 
-- Rendering permissions after `ageVerificationStatus` flips to `verified` → [`k-id-sessions-and-permissions`](../k-id-sessions-and-permissions/SKILL.md).
-- Webhook-driven session refresh (preferred in production) → [`k-id-webhooks`](../k-id-webhooks/SKILL.md).
-- Mobile native verification entry points → [`k-id-mobile-native`](../k-id-mobile-native/SKILL.md).
-- Server wiring for verification endpoints → [`k-id-server-trust-boundary`](../k-id-server-trust-boundary/SKILL.md).
+- Rendering and enforcing permissions → [`k-id-sessions-and-permissions`](../k-id-sessions-and-permissions/SKILL.md).
+- Product-level challenge at the gate → [`k-id-age-gate`](../k-id-age-gate/SKILL.md).
+- Receiving `Challenge.StateChange` → [`k-id-webhooks`](../k-id-webhooks/SKILL.md).
+- Mobile surfaces and deep links → [`k-id-mobile-native`](../k-id-mobile-native/SKILL.md).
+- Server routes and key placement → [`k-id-server-trust-boundary`](../k-id-server-trust-boundary/SKILL.md).
 
 Canonical references:
-- [Age assurance concept](https://docs.k-id.com/concepts/age-assurance)
-- [Verification methods](https://docs.k-id.com/concepts/verification-methods)
-- [`POST /age-verification/perform-access-age-verification`](https://docs.k-id.com/api/endpoints/perform-access-age-verification)
-- [`GET /age-verification/get-status`](https://docs.k-id.com/api/endpoints/get-age-verification-status)
-- [Age verification quickstart](https://docs.k-id.com/get-started/quickstart-guides/age-verification)
-- [`verification.result` webhook](https://docs.k-id.com/events/webhooks/event-types/verification-result)
-- [`verification.revoke` webhook](https://docs.k-id.com/events/webhooks/overview)
+- [Adaptive Access](https://docs.k-id.com/concepts/adaptive-access)
+- [Adaptive Access overview](https://docs.k-id.com/cdk/adaptive-access/overview)
+- [Product-level age assurance](https://docs.k-id.com/cdk/adaptive-access/product-level)
+- [Feature-level age assurance](https://docs.k-id.com/cdk/adaptive-access/feature-level)
+- [How verification works](https://docs.k-id.com/cdk/adaptive-access/verification)
+- [Quick start: Age assurance at entry](https://docs.k-id.com/get-started/quickstart-guides/age-assurance-at-entry)
+- [Quick start: Age assurance at features](https://docs.k-id.com/get-started/quickstart-guides/age-assurance-at-features)
+- [Configure Adaptive Access](https://docs.k-id.com/compliance-studio/adaptive-access)

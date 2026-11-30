@@ -16,10 +16,14 @@ neimo.
 - **Age Gate** — `/age-gate/check`. The front door. Collects claimed age, takes
   platform age signals, detects jurisdiction (here, ID), and opens a session with
   a set of permissions. Everything else hangs off this.
-- **AgeKit+ age assurance** — proves age to a real confidence level (facial age
-  estimation, ID, credit card, reusable AgeKeys) when self-declaration is not good
-  enough. This is what satisfies "age assurance commensurate with risk" (PP
-  17/2025 Art. 22) and the prohibition on relying on self-declaration.
+- **Adaptive Access age assurance** — how the CDK proves age to a real confidence
+  level (facial age estimation, ID document, reusable AgeKeys, and the other methods
+  configured for the product) when self-declaration is not good enough. k-ID decides
+  when a user must verify and saves the result on the session. Product-level checks
+  run at the age gate (`CHALLENGE_AGE_GATE_AGE_ASSURANCE`); feature-level checks run
+  at `/session/upgrade` for permissions with a `verifiedAgeThreshold`. This is what
+  satisfies "age assurance commensurate with risk" (PP 17/2025 Art. 22) and the
+  prohibition on relying on self-declaration.
 - **Verifiable Parental Consent (VPC)** — the consent / challenge flow (QR, OTP,
   email, direct link). For users under the threshold age, a guardian grants
   permissions; opt-in; and for under-18s the parent concludes transactions.
@@ -28,7 +32,8 @@ neimo.
   for that user's age + consent state. This is how per-feature gating is enforced.
 - **`verifiedAgeThreshold` verification** — `/session/upgrade`. For features with a
   hard threshold age that needs *proven* age (not claimed) — e.g. an 18+ feature.
-  Returns a challenge that AgeKit+ satisfies, then unlocks the permission.
+  Returns a `CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE` challenge (feature-level
+  Adaptive Access); a pass unlocks the permission.
 - **Compliance Studio + Family Connect** — where the org baseline, per-jurisdiction
   overrides (set ID here), data notices, and the parent-facing consent experience
   are configured. The control plane behind the runtime calls above.
@@ -38,10 +43,10 @@ neimo.
 | PP Tunas obligation (verify ages in neimo.) | k-ID mechanism | Build step (phrase like this) |
 |---|---|---|
 | Determine user is/ isn't a child; set jurisdiction = ID | **Age Gate** (`/age-gate/check`) | Add the age gate at first run; pass platform age signals; jurisdiction → ID. |
-| Age assurance commensurate with risk; no self-declaration (Art. 22) | **AgeKit+** | Require AgeKit+ assurance for any age-restricted feature; don't trust claimed age alone. |
+| Age assurance commensurate with risk; no self-declaration (Art. 22) | **Adaptive Access** (product-level and/or feature-level) | Turn on Adaptive Access in Compliance Studio for ID; require a verified age for every age-restricted feature; don't trust claimed age alone. |
 | VPC for users under threshold; opt-in within the consent window; parent concludes under-18 transactions (Art. 9) | **VPC / consent flow** | Route under-threshold users through the consent challenge before unlocking; gate checkout behind parent approval. |
-| Text chat (public/private) min/threshold age | **Session permission** + **AgeKit+** (+ `verifiedAgeThreshold` at the threshold) | One chat permission, unlocked only at/above the neimo. minimum age with assurance. |
-| Voice chat / video chat gating | **Session permission** + **AgeKit+** | Separate permission per modality; lock for under-age sessions. |
+| Text chat (public/private) min/threshold age | **Session permission** + **Adaptive Access** (`verifiedAgeThreshold` at the threshold) | One chat permission, unlocked only at/above the neimo. minimum age with assurance. |
+| Voice chat / video chat gating | **Session permission** + **Adaptive Access** | Separate permission per modality; lock for under-age sessions. |
 | Forums gating | **Session permission** | Permission unlocked at the neimo. minimum age. |
 | Links to 3rd-party chat apps | **Session permission** | Gate the outbound link at the neimo. threshold. |
 | Custom username / custom avatar (threshold age, often 18) | **`verifiedAgeThreshold`** | Require proven age via `/session/upgrade` before enabling. |

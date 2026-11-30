@@ -1,350 +1,247 @@
 ---
 name: k-id-mobile-native
-description: "Companion skill for iOS, Android, and Unity k-ID integrations — collects platform-supplied age signals (iOS Declared Age Range, Google Play Families, Unity user data) before the age gate, passes them on /age-gate/check with correct trust levels, and renders every k-ID widget URL (age gate, end-to-end, consent, age verification, manage-permissions, data notices) in a system browser — Android **Custom Tabs** or iOS **ASWebAuthenticationSession** (SFSafariViewController also OK). Discourages Android `WebView` / iOS `WKWebView`: no WebAuthn means no k-ID **AgeKeys** — a UX downgrade and a compliance limit where AgeKeys back \"highly effective age assurance\". Uses the universal `redirectUrl` deep-link callback for result delivery; reserves DOM `postMessage` for the WebView fallback. Covers deep-link returns from Family Connect / asktoplay.com and third-party verifier apps. Use for native apps, App Store Accountability Acts, Google Play Families, Unity, AgeKeys, or iOS popup failures. Not for browser-only web."
+description: "Companion skill for iOS, Android, and Unity k-ID CDK integrations. Reads platform age signals (Apple Age Range Service, Google Play Age Signals) and sends them as platformAgeSignal on /age-gate/get-requirements, /age-gate/check, and /session/upgrade, where a verified signal can skip the age gate or satisfy Adaptive Access without a check. Opens every k-ID hosted URL (age assurance challenge, parental consent, widgets) in a system browser: Android Custom Tabs or iOS ASWebAuthenticationSession (SFSafariViewController also OK), not WebView / WKWebView, which lack WebAuthn and so hide AgeKeys. Uses redirect URLs (options.playerAgeAssurance.redirectUrl on /age-gate/check, options.redirectUrl on /session/upgrade and widgets) as deep-link returns, then confirms results on the server. Use for native apps, App Store age-assurance laws, Google Play age signals, Unity, missing AgeKeys, or results that never return to the app. Not for browser-only web."
 license: Apache-2.0
 metadata:
-  version: "1.0.0"
+  version: "2.0.0"
   vendor: k-ID
 ---
 
 # k-ID Mobile and Native
 
-Native apps (iOS, Android, Unity) get age signals from the OS and the
-store, not from headers. They also can't rely on browser iframes and
-`window.open` the way a web app can. This skill covers the three
-native realities: platform age signals before the age gate, the
-correct way to render widget URLs (system browser, **not** embedded
-WebView), and the `redirectUrl` deep-link pattern for delivering
-widget results back to the app.
+Native apps (iOS, Android, Unity) differ from the web in three ways
+that matter to k-ID: the OS and store can supply an age signal, hosted
+k-ID pages must open in a system browser rather than an iframe, and
+results come back through a deep link. This skill covers all three on
+top of the CDK feature skills.
 
 ## When to use
 
 Use this skill when the user is:
 
-- Building a k-ID integration in a native iOS app (Swift / SwiftUI),
-  Android app (Kotlin / Compose), or Unity game.
-- Reading iOS Declared Age Range, Google Play Families, or other
-  platform age ranges before showing the gate.
-- Passing a platform signal to `/age-gate/check` with the correct
-  trust level.
-- Choosing how to display a k-ID widget URL on mobile — Custom Tabs
-  vs `WebView` on Android, `ASWebAuthenticationSession` vs
-  `SFSafariViewController` vs `WKWebView` on iOS.
-- Diagnosing missing AgeKeys ("why doesn't the AgeKey option
-  appear?") — usually caused by embedding the widget in WebView or
-  WKWebView, which don't support WebAuthn.
-- Wiring a `redirectUrl` deep link so widget results reliably return
-  to the app.
-- Handling deep-link returns from Family Connect / `asktoplay.com`
-  or third-party verification apps (for example ConnectID opening a
-  banking app).
-- Diagnosing US App Store Accountability Act (Utah, Texas, Louisiana)
-  compliance concerns.
-
-For the web-only case where platform signals come from request
-headers, the feature skills alone are enough.
+- Building a k-ID integration in a native iOS (Swift / SwiftUI),
+  Android (Kotlin / Compose), or Unity app.
+- Reading Apple or Google Play age signals before the age gate, or
+  sending them to k-ID.
+- Choosing how to open a k-ID URL on mobile (Custom Tabs, WebView,
+  `ASWebAuthenticationSession`, `SFSafariViewController`, `WKWebView`).
+- Diagnosing missing AgeKeys ("the AgeKey option never appears").
+- Wiring a deep-link return from an age check, a parental consent flow,
+  or a third-party verification app.
 
 ## Core steps
 
-### 1. Read the platform age signal as soon as you can
+### 1. Read the platform age signal early
 
-| Platform | Source |
-|---|---|
-| iOS 18+ | `AppStore.deviceAgeRange` (Declared Age Range API) |
-| Android | Google Play Families Service / Play Protect age range |
-| Unity | User data from player account service |
-| Other stores | Per-platform — document what you have access to |
+| Platform | Source | Shape you send |
+|---|---|---|
+| iOS | [Age Range Service](https://developer.apple.com/documentation/declaredagerange/agerangeservice) (Declared Age Range) | `ageLow` + `ageHigh` + `declarationType` |
+| Android | [Play Age Signals API](https://developer.android.com/google/play/age-signals/use-age-signals-api) | `ageLow` + `ageHigh` + `declarationType` (from `ageRangeSource`) |
+| Xbox | Platform account | `category` (`child`, `teen`, `adult`) |
+| Meta Horizon | Platform account | `category` (`CH`, `TN`, `AD`) |
 
-Read the signal at app start or first protected screen, before
-rendering the age gate UI.
+Read it at launch or the first protected screen, before rendering the
+age gate. Don't cache it across sessions; users and parents can change
+it.
 
-Reference:
-- [Age signals concept](https://docs.k-id.com/concepts/age-signals)
-- [Platform age signals overview](https://docs.k-id.com/cdk/age-signals/overview)
-- [Platform details](https://docs.k-id.com/cdk/age-signals/platform-details)
+Reference: [Platform age signals](https://docs.k-id.com/cdk/age-signals/overview),
+[Platform signal details](https://docs.k-id.com/cdk/age-signals/platform-details).
 
-### 2. Classify trust level correctly
+### 2. Send the signal to your server, which sends it to k-ID
 
-Trust level determines whether you skip the age gate or combine the
-signal with a user-entered age:
-
-- `HIGH` — platform says "this user is ≤ 12" (or equivalently
-  narrowed). Skip the slider, pass the signal to `/age-gate/check`,
-  let k-ID mint a minor session.
-- `LOW` — platform says "adult" but the declaration is optional /
-  self-reported / easy to change. Show the slider AND pass the
-  signal; k-ID will compare.
-- `UNKNOWN` — no signal at all. Show the slider.
-
-**Never upgrade a LOW-trust adult signal to HIGH on your side.** Let
-k-ID decide. The age signal trust taxonomy is policy, not preference.
-
-### 3. Call `/age-gate/get-platform-age-range` when needed
-
-Some platforms require confirming the range server-side before using
-it. Run this through your server proxy (see
-[`k-id-server-trust-boundary`](../k-id-server-trust-boundary/SKILL.md)) —
-never from the mobile binary.
-
-Reference:
-[`docs.k-id.com/api/endpoints/get-age-range-for-category`](https://docs.k-id.com/api/endpoints/get-age-range-for-category).
-
-### 4. Pass the signal on `/age-gate/check`
-
-Body includes a `platformSignal` object:
+The app sends the raw signal to **your** server. Your server builds
+`platformAgeSignal` and calls k-ID. Never put the API key in the
+binary.
 
 ```json
 {
-  "dateOfBirth": "2012-01-01",
-  "jurisdiction": "US",
-  "platformSignal": {
-    "platform": "ios",
-    "ageRange": { "min": 9, "max": 12 },
-    "trustLevel": "HIGH"
-  }
+  "name": "apple-ios",
+  "ageLow": 18,
+  "ageHigh": 25,
+  "declarationType": "confirmed"
 }
 ```
 
-The exact schema is on
-[`docs.k-id.com/api/endpoints/check-age-gate`](https://docs.k-id.com/api/endpoints/check-age-gate).
-Don't invent a shape — fetch the current doc.
+- `name`: `apple-ios`, `google-play`, `xbox`, `meta-horizon`, or `k-id`.
+- Either `category` **or** `ageLow` + `ageHigh`, never both. Apple and
+  Google take ranges only (a category returns `400`).
+- `POST /age-gate/get-platform-age-range` is only for converting a
+  **category** signal into a range. Apple and Google signals don't
+  need it.
 
-### 5. Render widget URLs in a system-browser context — not WebView or WKWebView
+Where it goes:
 
-Every k-ID widget URL (age gate, end-to-end, consent, age
-verification, manage-permissions, data notices) must load in a
-system-browser surface that supports **WebAuthn**. This is what
-unlocks k-ID **AgeKeys** — FIDO-based reusable age-proof credentials
-— which are offered as a verification option inside the widget
-whenever they're available. Without WebAuthn the user never sees
-AgeKeys and has to re-prove their age with a heavier method every
-time.
+1. **`GET /age-gate/get-requirements`** as query parameters
+   (`platformName`, `platformAgeLow`, `platformAgeHigh`,
+   `platformCategory`, `platformDeclarationType`). A verified adult
+   signal can return `shouldDisplay: false`, so you skip the gate UI.
+2. **`POST /age-gate/check`** as `platformAgeSignal`, always, even when
+   the gate UI was skipped. A verified signal at or above a
+   product-level trigger age skips the age assurance challenge and
+   records `ageVerification` on the session.
+3. **`POST /session/upgrade`** as `platformAgeSignal`. A verified signal
+   at or above a permission's `verifiedAgeThreshold` unlocks it without
+   a challenge.
 
-| Platform | Recommended | Also acceptable | Do not use |
+### 3. Let k-ID decide whether a signal is verified
+
+k-ID treats a signal as verified only for specific declaration types:
+
+| Platform | Verified `declarationType` values |
+|---|---|
+| `apple-ios` | `confirmed` (and the older `paymentChecked`, `governmentIDChecked`, `guardianPaymentChecked`, `guardianGovernmentIDChecked`) |
+| `google-play` | `TIER_C`, `TIER_D` (and the legacy `VERIFIED`, `SUPERVISED`) |
+| `xbox`, `meta-horizon` | None; never verified for age assurance |
+
+Pass the platform's value through unchanged. Never rewrite a
+self-declared type (`selfDeclared`, `guardianDeclared`, `TIER_A`,
+`TIER_B`) into a verified one. A signal never verifies above the age
+the user declared; if you also send a lower `dateOfBirth` or `age`,
+k-ID uses the lower one.
+
+### 4. Open k-ID URLs in a system browser
+
+Every hosted k-ID URL (`challenge.url` for age assurance or parental
+consent, and every widget URL) opens in a surface with **WebAuthn**.
+WebAuthn is what lets users create and use **AgeKeys**, k-ID's reusable
+FIDO-based age credentials.
+
+| Platform | Use | Also fine | Avoid |
 |---|---|---|---|
-| Android | **Custom Tabs** (`CustomTabsIntent`) | — | `WebView`; Trusted Web Activity (TWA falls back to Custom Tabs anyway) |
+| Android | **Custom Tabs** (`CustomTabsIntent`) | none | `WebView`; Trusted Web Activity (falls back to Custom Tabs anyway) |
 | iOS | **`ASWebAuthenticationSession`** | `SFSafariViewController` | `WKWebView` |
-| Unity | Platform-specific plugin that opens Custom Tabs (Android) or `ASWebAuthenticationSession` (iOS) | — | Embedded Unity WebView for widget URLs |
+| Unity | A plugin that opens Custom Tabs / `ASWebAuthenticationSession` | none | The embedded Unity WebView |
+| Consoles / TV | A QR code of the URL for the user's phone | none | An on-device browser without camera access |
 
-**Why WebView and WKWebView are not recommended:** neither supports
-WebAuthn, so neither can create or use AgeKeys. This is a material
-UX downgrade (the user loses a one-tap reusable verification option)
-and can be a compliance limitation in jurisdictions where AgeKeys
-are part of the "highly effective age assurance" story. See
-[docs.k-id.com/get-started/quickstart-guides/mobile-apps](https://docs.k-id.com/get-started/quickstart-guides/mobile-apps).
+`WebView` and `WKWebView` don't support WebAuthn: users can't see or
+create AgeKeys there. If an app truly must use one, document the gap,
+listen for DOM messages as the fallback result signal, and, when the
+product uses Privately for facial age estimation, allow cookies
+(including third-party) and persistent storage so the scan's bot
+check can run. See the
+[Mobile apps quick start](https://docs.k-id.com/get-started/quickstart-guides/mobile-apps).
 
-**Also do not use:** external-browser handoffs like
-`UIApplication.open(url)` on iOS or a generic `ACTION_VIEW` intent
-on Android. They leave the app, don't reliably fire a completion
-callback, and can be blocked when the app was launched from a
-store-managed container.
+Also avoid handing the URL to the external browser
+(`UIApplication.open`, a generic `ACTION_VIEW` intent). It leaves the
+app and doesn't reliably return.
 
-**If the integration genuinely must use WebView / WKWebView** (for
-example, legacy apps, deep native chrome, or a product that can't
-accept Custom Tabs) — document the AgeKeys loss as a known gap, use
-the DOM `postMessage` fallback for results (step 6 — widgets emit
-`Widget.AgeGate.Result`, `Widget.AgeGate.Challenge`,
-`Widget.DataNotices.ConsentApproved`, `Widget.ExitReview`), and tell
-the user upfront that AgeKeys will not appear.
+### 5. Pass the right redirect URL for each entry point
 
-### 6. Pass a `redirectUrl` deep link — universal result delivery
+A system browser can't post DOM messages to the app, so results come
+back through a deep link. The field differs by call:
 
-Every widget URL accepts an `options.redirectUrl`. When the flow
-completes, the widget redirects to that URL with the result as query
-params. This is the **recommended** and **universal** result
-mechanism — it works with every display method in the table above,
-survives the app being backgrounded, and is the only reliable
-mechanism for Custom Tabs / `ASWebAuthenticationSession` /
-`SFSafariViewController` (which do not expose DOM `postMessage` to
-the host app).
+| Call | Redirect field |
+|---|---|
+| `POST /age-gate/check` (product-level age assurance) | `options.playerAgeAssurance.redirectUrl` |
+| `POST /session/upgrade` (feature-level age assurance) | `options.redirectUrl` |
+| `POST /widget/generate-*-url` | `options.redirectUrl` |
 
-```
-myapp://vpc-complete?sessionId=608616da-…&result=PASS
-myapp://verification-complete?verificationId=7854909b-…&result=PASS
-```
+Custom schemes (`myapp://kid/return`) and `https` universal / app links
+both work; unsafe schemes are rejected and no redirect happens. For age
+assurance challenges, k-ID appends `challengeId`, `productId`,
+`sessionId` (on `PASS` only), `status`, and `type`, and keeps any query
+parameters already on your URL.
 
 Wire it up:
 
-1. Register a deep-link handler in the app
-   (`myapp://vpc-complete`, `myapp://verification-complete`, or
-   similar).
-2. On the server (never the mobile binary — see
-   [`k-id-server-trust-boundary`](../k-id-server-trust-boundary/SKILL.md)),
-   include `options.redirectUrl` in the widget-URL-generation call
-   (`/widget/generate-e2e-url`, `/widget/generate-age-gate-url`,
-   `/widget/generate-manage-session-permissions-url`,
-   `/age-verification/perform-access-age-verification`).
-3. On callback, parse `sessionId` / `verificationId` / `result` and
-   **verify server-side** via `/session/get` (CDK) or
-   `/age-verification/get-status` (AgeKit+) — never trust the deep
-   link alone. See
-   [docs.k-id.com/api/endpoints/check-age-gate](https://docs.k-id.com/api/endpoints/check-age-gate)
-   and
-   [docs.k-id.com/api/endpoints/perform-access-age-verification](https://docs.k-id.com/api/endpoints/perform-access-age-verification)
-   for the request and response shapes.
+1. Register the deep link: an `apple-app-site-association` universal
+   link or a `CFBundleURLTypes` scheme on iOS; an intent filter
+   (`android:autoVerify="true"` for `https`) on Android; the plugin's
+   handler on Unity.
+2. Your server includes the redirect URL when it calls k-ID.
+3. On return, the app asks your server for the result. The server
+   confirms with the `Challenge.StateChange` webhook or
+   `/challenge/get-status`, then reads `/session/get`.
 
-DOM `postMessage` events are available **only** inside WebView /
-WKWebView and should be treated as a fallback for those two
-surfaces, not a primary design.
+The deep link is a hint to refresh, never proof. Don't unlock from
+`status=PASS` in a URL.
 
-### 7. Handle deep-link returns from Family Connect, asktoplay.com, and third-party apps
+### 6. Present the session correctly
 
-Family Connect, `asktoplay.com`, and third-party verification apps
-(ConnectID opening the user's banking app, for example) all return
-to the app via the same `redirectUrl` deep link configured in step 6.
-Configure the OS-level handler:
+- **iOS**: start `ASWebAuthenticationSession` with a
+  `callbackURLScheme` that matches your redirect scheme, set a
+  `presentationContextProvider`, and hold a strong reference until the
+  callback fires. A deallocated session cancels silently ("nothing
+  happens when I tap Verify").
+- **Android**: launch `CustomTabsIntent` from the activity and let the
+  intent filter bring the user back to it.
+- Treat the deep link, a server poll, and app foreground as three
+  signals; act on the first and ignore the rest (idempotency guard).
 
-- iOS: Universal Link with an `apple-app-site-association` file on
-  the return domain, or a custom URL scheme registered via
-  `CFBundleURLTypes` in `Info.plist`.
-- Android: Intent filter with `android:autoVerify="true"` on an
-  `https` scheme, or a custom scheme in `AndroidManifest.xml`.
-- Unity: Platform-specific plugin.
+### 7. Refresh on foreground
 
-On return, do NOT trust the deep link as authoritative proof of
-consent or verification. Use it only as a hint to re-fetch state
-from the server. The webhook (see
-[`k-id-webhooks`](../k-id-webhooks/SKILL.md)) is authoritative.
-
-Third-party app redirects (ConnectID etc.) require a system-browser
-surface — they don't work inside embedded WebView / WKWebView
-because the app-to-app handoff needs the full browser context to
-redirect back.
-
-### 8. Adapt the verification modal for the chosen surface
-
-The in-app verification-prompt pattern from
-[`k-id-age-verification`](../k-id-age-verification/SKILL.md) still
-applies, but the surface is a system browser, not an embedded
-WebView:
-
-- On iOS, present `ASWebAuthenticationSession` with
-  `callbackURLScheme` matching the `redirectUrl` scheme. Hold a
-  strong reference to the session; a deallocated session cancels
-  the flow without firing the callback.
-- On Android, launch `CustomTabsIntent` from the activity; let the
-  deep-link intent filter bring the user back.
-- Success handler runs when the callback URL fires OR the server
-  poll returns verified — whichever happens first.
-- Idempotent: prevent double-processing on return-foreground events.
-
-### 9. Background-refresh on foreground
-
-Mobile users background apps constantly. On `applicationDidBecomeActive`
-(iOS) / `onResume` (Android), refresh the session. This mirrors the
-web's `visibilitychange`/`focus` wake.
+On `scenePhase == .active` / `applicationDidBecomeActive` (iOS) or
+`onResume` (Android), ask your server for the session. Users switch to
+a banking or ID app mid-check, or to a parent's phone for consent.
 
 ## Gotchas
 
-- **Don't embed widget URLs in Android `WebView` or iOS `WKWebView`.**
-  Neither supports WebAuthn, so neither can create or use AgeKeys.
-  The user loses the one-tap reusable verification path and has to
-  re-prove their age with a heavier method every time. Use Custom
-  Tabs on Android and `ASWebAuthenticationSession` (or
-  `SFSafariViewController`) on iOS. See
-  [docs.k-id.com/get-started/quickstart-guides/mobile-apps](https://docs.k-id.com/get-started/quickstart-guides/mobile-apps).
-- **"AgeKeys option never appears" is almost always a WebView /
-  WKWebView issue.** AgeKeys surface inside the widget only when
-  the rendering surface supports WebAuthn. Switch surface first;
-  everything else is downstream.
-- **Don't upgrade a LOW-trust signal to HIGH.** Trust classification is
-  k-ID's call. Self-upgrading is a compliance risk in App Store
-  Accountability jurisdictions.
-- **Don't call k-ID APIs from the mobile binary directly.** The API
-  key in a binary is extractable from the binary. Every widget URL
-  (including `redirectUrl`) must be generated server-side via your
-  server proxy. See
+- **No `WebView` / `WKWebView` for k-ID URLs.** No WebAuthn means no
+  AgeKeys, and third-party verification apps can't hand back to them.
+- **"The AgeKey option never appears"** is almost always the surface.
+  Switch to Custom Tabs or `ASWebAuthenticationSession` first.
+- **The field is `platformAgeSignal`.** There's no `platformSignal`,
+  `trustLevel`, or `HIGH` / `LOW` trust value; k-ID derives trust from
+  `name` and `declarationType`.
+- **Apple and Google send ranges, not categories.** A category for
+  `apple-ios` or `google-play` returns `400`.
+- **Never upgrade a declaration type.** Passing `selfDeclared` as
+  `confirmed` misrepresents the user's age assurance.
+- **Always call `/age-gate/check`**, even when `shouldDisplay` is
+  `false`. It creates the session.
+- **The redirect field differs by call.** Product-level age assurance
+  uses `options.playerAgeAssurance.redirectUrl`; upgrades and widgets
+  use `options.redirectUrl`.
+- **Deep links are hints.** Confirm on the server before unlocking.
+- **No API key in the binary.** Every k-ID call, including URL
+  generation, goes through your server. See
   [`k-id-server-trust-boundary`](../k-id-server-trust-boundary/SKILL.md).
-- **Don't use external-browser handoffs for widget URLs.** iOS
-  `UIApplication.open(url)` to Safari and a generic Android
-  `ACTION_VIEW` intent both leave the app, don't reliably fire a
-  completion callback, and can be blocked in store-managed
-  containers. Use Custom Tabs / `ASWebAuthenticationSession`
-  instead — they keep the app in context and trigger the
-  `redirectUrl` deep link cleanly.
-- **Deep-link returns are hints, not proof.** Always refresh session
-  state from the server on return (`/session/get` for CDK,
-  `/age-verification/get-status` for AgeKit+). Don't mark the user
-  as verified based on URL params alone.
-- **DOM `postMessage` only works inside WebView / WKWebView.** If
-  the plan is to use Custom Tabs or `ASWebAuthenticationSession`,
-  wire up `redirectUrl` — `postMessage` will never fire.
-- **Third-party verification apps (ConnectID etc.) don't work inside
-  WebView / WKWebView.** The banking-app redirect needs a full
-  browser context to return. Use Custom Tabs /
-  `ASWebAuthenticationSession`.
-- **`ASWebAuthenticationSession` must be held in a strong
-  reference.** A session that goes out of scope is deallocated and
-  the flow cancels without firing the callback — the user sees
-  "nothing happens when I tap verify".
-- **Don't cache platform age signals across sessions.** Apple and
-  Google can change the signal when the user changes their settings.
-- **US App Store Accountability Acts (Utah / Texas / Louisiana) make
-  platform signals non-optional.** If you're serving those
-  jurisdictions, you MUST collect the signal when available —
-  skipping it is a legal exposure, not a UX nicety.
-- **Unity: open widgets through a platform-specific plugin, not the
-  built-in Unity WebView.** Embedded Unity WebView has the same
-  WebAuthn / AgeKeys limitation as native WebView / WKWebView, and
-  `postMessage` support varies by plugin. Bridge out to Custom Tabs
-  (Android) or `ASWebAuthenticationSession` (iOS), and fall back to
-  server polling where the plugin path is unreliable.
-- **Keep the API proxy URL out of the binary**, or at least treat it
-  as public and never assume it's secret. The secret is the API key
-  on your server.
+- **Hold `ASWebAuthenticationSession` strongly.** Otherwise the flow
+  cancels without a callback.
+- **App store age laws.** Where a law requires apps to use the store's
+  age signal (several US states have passed App Store age-assurance
+  laws), collect and send it whenever the platform provides one; confirm
+  your obligations with counsel.
 
 ## Defaults
 
-- Widget rendering surface:
-  - iOS: `ASWebAuthenticationSession` for every widget URL.
-    `SFSafariViewController` is acceptable when the app needs a
-    more Safari-like chrome. Do **not** default to `WKWebView`.
-  - Android: Chrome Custom Tabs (`CustomTabsIntent`) for every
-    widget URL. Do **not** default to `WebView` or Trusted Web
-    Activity.
-  - Unity: platform-specific plugin that bridges to Custom Tabs /
-    `ASWebAuthenticationSession`, with server-poll fallback.
-- Result delivery: `options.redirectUrl` deep link on every widget
-  URL. `postMessage` is a fallback only for the WebView / WKWebView
-  case.
-- Deep-link handling: refresh session on return; never trust URL
-  params as proof.
-- Foreground refresh: always on.
-- API calls: always via your server proxy.
+- iOS: `ASWebAuthenticationSession` for every k-ID URL;
+  `SFSafariViewController` when a Safari-like UI is preferred.
+- Android: Custom Tabs for every k-ID URL.
+- Unity: a plugin bridging to Custom Tabs / `ASWebAuthenticationSession`,
+  with server polling as backup.
+- Results: redirect deep link → your server → `Challenge.StateChange`
+  or `/challenge/get-status` → `/session/get`.
+- Platform signal: read at launch; sent on `get-requirements`, `check`,
+  and `upgrade`.
+- Foreground: always refresh through your server.
 
 ## Validation step
 
-1. Install on a device that provides a platform age signal (a parent's
-   Apple ID with a kid account; Google Family Link). Launch the app —
-   the signal is read BEFORE the age gate appears.
-2. Verification flow launches in `ASWebAuthenticationSession` (iOS)
-   or Chrome Custom Tabs (Android) — **not** `WKWebView` or
-   `WebView`.
-3. Inside the widget, the AgeKey option is visible as a verification
-   method (on a device that supports passkeys / WebAuthn). If it's
-   missing, the rendering surface is wrong.
-4. Completion returns to the app via the `redirectUrl` deep link
-   within a few seconds, with `sessionId` / `verificationId` and
-   `result` query parameters. The app calls `/session/get` or
-   `/age-verification/get-status` to confirm server-side.
-5. Backgrounding the app mid-verification and returning — the session
-   shows verified after refresh.
-6. Attempting to extract the API key from the compiled binary — it's
-   not there (because it's on your server).
-7. On a US Accountability Act jurisdiction IP, the platform signal is
-   collected and passed to `/age-gate/check`.
+1. On a device with an age signal (an Apple account with an age range;
+   a Play account with age signals), the signal is read before the gate,
+   and a verified adult signal skips the gate UI.
+2. The age check or consent flow opens in `ASWebAuthenticationSession`
+   (iOS) or Custom Tabs (Android), not a WebView.
+3. On a passkey-capable device, AgeKeys appear as an option inside the
+   check.
+4. Finishing returns to the app through the deep link with `challengeId`
+   and `status`, and the app shows the unlocked state only after the
+   server confirms.
+5. Backgrounding mid-check and returning refreshes state on foreground.
+6. The compiled binary contains no k-ID API key.
 
 ## Next steps
 
-- Handling the age-gate response → [`k-id-age-gate`](../k-id-age-gate/SKILL.md).
-- Consent for minors → [`k-id-consent-and-challenges`](../k-id-consent-and-challenges/SKILL.md).
-- Adult verification → [`k-id-age-verification`](../k-id-age-verification/SKILL.md).
-- Server proxy and key placement → [`k-id-server-trust-boundary`](../k-id-server-trust-boundary/SKILL.md).
-- Webhook-driven post-verification sync → [`k-id-webhooks`](../k-id-webhooks/SKILL.md).
+- Age gate and `platformAgeSignal` → [`k-id-age-gate`](../k-id-age-gate/SKILL.md).
+- Adaptive Access checks → [`k-id-age-verification`](../k-id-age-verification/SKILL.md).
+- Parental consent → [`k-id-consent-and-challenges`](../k-id-consent-and-challenges/SKILL.md).
+- Server routes and key placement → [`k-id-server-trust-boundary`](../k-id-server-trust-boundary/SKILL.md).
+- Webhook-confirmed results → [`k-id-webhooks`](../k-id-webhooks/SKILL.md).
 
 Canonical references:
-- [Mobile apps quickstart](https://docs.k-id.com/get-started/quickstart-guides/mobile-apps)
-- [Age signals concept](https://docs.k-id.com/concepts/age-signals)
-- [Platform age signals overview](https://docs.k-id.com/cdk/age-signals/overview)
-- [Platform details](https://docs.k-id.com/cdk/age-signals/platform-details)
+- [Mobile apps quick start](https://docs.k-id.com/get-started/quickstart-guides/mobile-apps)
+- [Platform age signals](https://docs.k-id.com/cdk/age-signals/overview)
+- [Platform signal details](https://docs.k-id.com/cdk/age-signals/platform-details)
 - [`POST /age-gate/check`](https://docs.k-id.com/api/endpoints/check-age-gate)
+- [`POST /session/upgrade`](https://docs.k-id.com/api/endpoints/upgrade-session)

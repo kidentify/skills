@@ -1,6 +1,6 @@
 {
   "skill_name": "k-id-age-gate",
-  "description_version": "1.0.0",
+  "description_version": "2.0.0",
   "runs_per_query": 3,
   "threshold": {
     "positive_trigger_rate": 0.5,
@@ -16,7 +16,7 @@
     "Build jurisdiction detection for the age gate using IP and timezone fallback.",
     "We're getting empty sessions back from /age-gate/check. Help.",
     "Implement the entry flow so minors get a challenge and adults get a session.",
-    "Add a platformSignal to our /age-gate/check body for Android.",
+    "Add a platformAgeSignal to our /age-gate/check body for Android.",
     "We're launching in the UK and need an age gate that works with the Online Safety Act.",
     "Brazil ECA Digital age gate — where do we start?",
     "Our Australian users need an age gate that supports the social media minimum age. Use k-ID.",
@@ -31,15 +31,15 @@
   ],
   "should_not_trigger": [
     "Build the parental consent screen after our age gate returns a challenge.",
-    "Open the verification iframe for our unverified adult users.",
+    "Handle a feature-level age check from /session/upgrade.",
     "Wire up the /session/upgrade call for permission requests.",
     "Handle verification-result webhooks from k-ID.",
     "Add deep links for the iOS app that returns from Family Connect.",
     "Show the permissions list after the user has a session.",
     "Implement the top-level challenge polling loop.",
     "Build the in-app age-verification prompt and iframe modal.",
-    "Standalone AgeKit+ for an 18+ site — just prove age once, no session.",
-    "Integrate the minimal AgeKit+ flow for a single age-restricted download, no user accounts.",
+    "Set up webhooks for Challenge.StateChange.",
+    "Unlock a verifiedAgeThreshold permission after the user is signed in.",
     "We have no k-ID session; just need to verify the user is 18+."
   ]
 }

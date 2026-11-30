@@ -1,6 +1,6 @@
 {
   "skill_name": "k-id-sessions-and-permissions",
-  "description_version": "1.0.0",
+  "description_version": "2.0.0",
   "runs_per_query": 3,
   "threshold": {
     "positive_trigger_rate": 0.5,
@@ -10,13 +10,13 @@
     "Build the post–age-gate screen that renders a gated control for every k-ID permission.",
     "How do I call /session/upgrade correctly?",
     "Our /session/upgrade returns a response but the UI doesn't update.",
-    "What are the right lock labels for an unverified adult vs minor?",
+    "What lock label should a GUARDIAN permission show versus a PLAYER permission with a verifiedAgeThreshold?",
     "Run permission discovery for our Compliance Studio product.",
     "Wire up a top-level session refresh every 30 seconds.",
     "Enforce k-ID permissions on our server route handlers.",
     "Every one of our permission-gated controls always shows as locked — help.",
     "Handle the three outcomes of /session/upgrade (approved, challenged, locked).",
-    "Why does my session-refresh function read stale ageVerificationStatus state?",
+    "Why does my session-refresh function read stale permission state right after an age check?",
     "A permission in session.permissions has verifiedAgeThreshold: 18. How do I render and unlock it?",
     "Our Brazil players hit a loot-box permission that requires age 18 assurance — wire the gated feature.",
     "How do I tell whether a permission needs parental consent vs age assurance?",
@@ -30,6 +30,6 @@
     "Verify webhook signatures for verification-result events.",
     "Detect iOS declared age range.",
     "Configure /challenge/generate-otp.",
-    "Render the in-app verification prompt for an unverified-adult session."
+    "Present the k-ID age check iframe for a CHALLENGE_AGE_GATE_AGE_ASSURANCE."
   ]
 }

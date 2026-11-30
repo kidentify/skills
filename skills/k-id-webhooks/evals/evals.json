@@ -4,14 +4,14 @@
     {
       "id": 1,
       "prompt": "Build a Next.js App Router webhook endpoint for k-ID. Verify signatures and handle the main event types.",
-      "expected_output": "Route handler that reads the raw body, computes HMAC-SHA256 over timestamp + rawBody with the webhook secret, compares with timingSafeEqual, rejects stale timestamps, handles Test/Challenge/Verification/Session events, is idempotent on event ID, and returns 200 fast.",
+      "expected_output": "Route handler that reads the raw body, computes HMAC-SHA256 over timestamp + rawBody with the webhook secret, compares the decoded bytes with timingSafeEqual after a length check, rejects stale timestamps, handles Test, Challenge.StateChange, and Session events, deduplicates on eventType + data.id + state (payloads have no envelope event ID), and returns 200 fast.",
       "assertions": [
         "Signature is computed over the raw request body, not parsed-and-re-stringified JSON",
         "HMAC input is timestamp + rawBody using crypto.createHmac with the webhook secret",
         "Signature comparison uses crypto.timingSafeEqual (or equivalent constant-time compare)",
         "Timestamp freshness check rejects requests older than ~5 minutes",
         "Invalid signature returns 401",
-        "Handler is idempotent, keyed by event ID (or equivalent) with a TTL",
+        "Handler is idempotent, keyed on eventType + data.id (+ status for Challenge.StateChange) with a TTL, or idempotent by design",
         "Handler returns 200 quickly; heavy work is deferred or async",
         "Handler branches on event type and maps each to the correct store update"
       ]
@@ -29,11 +29,22 @@
     {
       "id": 3,
       "prompt": "How do I make sure k-ID's retries don't cause duplicate state changes?",
-      "expected_output": "Idempotency keyed by event ID with a ~24h cache (Redis recommended in serverless), returning 200 on duplicates without re-processing.",
+      "expected_output": "Delivery is at least once (retries on 5xx, 429, timeouts). Deduplicate on eventType + data.id + the state (for Challenge.StateChange, data.status) with a ~24h persistent cache (Redis in serverless), or make handlers idempotent by design; return 200 on duplicates.",
       "assertions": [
-        "Response recommends an idempotency cache keyed by event ID",
+        "Response recommends deduplicating on data.id together with eventType and the state, or idempotent handlers",
         "Response recommends persistent storage (Redis or equivalent) for serverless environments",
         "Response says to return 200 on duplicate events"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "After a user passes the product-level age check, we never get a Session.Created webhook, so our app never learns about the session. What are we missing?",
+      "expected_output": "k-ID doesn't send Session.Created for sessions created after a product-level check. Handle Challenge.StateChange with type CHALLENGE_AGE_GATE_AGE_ASSURANCE and status PASS: data.sessionId is the new session. Match the user by the stored challengeId (data.id), store the sessionId, then /session/get.",
+      "assertions": [
+        "Response says no Session.Created is sent for these sessions",
+        "Response reads data.sessionId from Challenge.StateChange on PASS",
+        "Response matches the event to the user by the stored challengeId",
+        "Response calls /session/get after storing the sessionId"
       ]
     }
   ]
