@@ -9,8 +9,8 @@
     {
       "name": "k-id-skills",
       "source": "./",
-      "description": "k-ID integration skills bundle covering both full sessioned integrations (age gate, consent, age verification, sessions, permissions, webhooks) and standalone AgeKit+ age assurance. Supports both CDK approaches — k-ID widgets (age gate, end-to-end, manage permissions, data notices) and fully custom UX workflows — plus server trust-boundary and mobile-native companion skills.",
-      "version": "1.0.1"
+      "description": "k-ID CDK integration skills: age gate, parental consent, sessions, permissions, webhooks, and age assurance with Adaptive Access (product-level and feature-level). Supports both CDK approaches, custom UX workflows and k-ID widgets (age gate, end-to-end), plus server trust-boundary and mobile-native companion skills.",
+      "version": "2.0.0"
     },
     {
       "name": "neimo-skills",

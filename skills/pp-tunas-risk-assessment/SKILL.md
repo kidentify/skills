@@ -16,7 +16,7 @@ description: >-
   in Indonesia when they don't say 'PP Tunas'.
 license: Apache-2.0
 metadata:
-  version: "1.0.2"
+  version: "1.0.3"
   vendor: k-ID
 ---
 
@@ -190,9 +190,10 @@ with verbatim citations (`references/neimo-lookups.md`). These populate the
 ### 7. Map gaps to k-ID mechanisms — make it buildable (supplementary)
 
 Read `references/kid-enforcement-map.md`. For each gap, name the k-ID capability
-that closes it — Age Gate (`/age-gate/check`), AgeKit+ age assurance, Verifiable
-Parental Consent, Session Permissions, `verifiedAgeThreshold` (`/session/upgrade`),
-Compliance Studio + Family Connect — and phrase remediation as *feature → required
+that closes it — Age Gate (`/age-gate/check`), Adaptive Access age assurance
+(product-level at the age gate, feature-level through `verifiedAgeThreshold` and
+`/session/upgrade`), Verifiable Parental Consent, Session Permissions, Compliance
+Studio + Family Connect — and phrase remediation as *feature → required
 age/threshold → mechanism → build step*. This fills the *Remediation & gating (supp.)*
 tab. Be honest where the fix is product design, an operational process, or a
 deliverable rather than a k-ID API call.

@@ -66,13 +66,13 @@ INPUT JSON SHAPE
   # ---- everything below is OPTIONAL and SUPPLEMENTARY (k-ID value-add) ----
   "remediation": [
     {"feature": "Voice chat (public)", "min_age": "16", "threshold_age": "18",
-     "assurance_required": "Yes", "kid_mechanism": "Session permission + AgeKit+",
+     "assurance_required": "Yes", "kid_mechanism": "Session permission + Adaptive Access",
      "status": "Ungated", "gap": "No age check before voice chat."}
   ],
   "obligations": [
     {"requirement": "Age assurance", "applies": "Yes", "current_status": "Not implemented",
      "gap": "No age check at signup.", "action": "Deploy assurance commensurate with risk.",
-     "kid_mechanism": "Age Gate + AgeKit+", "owner": "Eng",
+     "kid_mechanism": "Age Gate + Adaptive Access", "owner": "Eng",
      "citation": "PP 17/2025 Art. 22 (confirm live via neimo.)"}
   ],
   "sources": [

@@ -1,6 +1,6 @@
 {
   "skill_name": "k-id-integration",
-  "description_version": "1.0.0",
+  "description_version": "2.0.0",
   "runs_per_query": 3,
   "threshold": {
     "positive_trigger_rate": 0.5,
@@ -22,8 +22,8 @@
     "Australia social media minimum age (16) — wire up k-ID compliance for our app.",
     "Add age assurance and threshold verification for an 18+ feature using k-ID.",
     "Our product ships globally and needs to handle COPPA, GDPR-Kids, OSA, and ECA Digital at once.",
-    "We have an 18+ website and only need to prove users are 18+ once. Use AgeKit+.",
-    "Integrate standalone AgeKit+ on our download page — no user accounts, no sessions.",
+    "We have an 18+ website and need users to prove they're 18+ before they get in. Use k-ID.",
+    "Set up Adaptive Access for our game: proof of age only where a market needs it.",
     "Our site is 18+ only; we don't need user accounts, just age verification on entry.",
     "Add a single age-gate check to our Australian social signup before the user can post.",
     "We only need age verification — no parental consent, no permissions. What's the minimum k-ID integration?",

@@ -58,7 +58,7 @@ Anything visual, with the trigger phrases the skill expects:
 > "Build me a data story on Brazil's loot-box rules"  
 > "Make a client blueprint for the Kindred integration"  
 > "Design a blog diagram explaining feature-level age gates"  
-> "Use Neimo's design system to mock a marketing page for AgeKit+"
+> "Use Neimo's design system to mock a marketing page for k-ID Adaptive Access"
 
 Claude will read `SKILL.md`, pick the right mode (Client Blueprint, Data
 Story, Presentation Deck, Blog Diagram, or Marketing Mock), and produce a

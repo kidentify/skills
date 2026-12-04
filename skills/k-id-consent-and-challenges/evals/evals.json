@@ -46,6 +46,16 @@
         "Response calls /session/get after the widget completes to materialize the session",
         "The API key is read from a server-only environment variable"
       ]
+    },
+    {
+      "id": 5,
+      "prompt": "Our /session/upgrade call returned a challenge. Should we show the parent QR / OTP / email screen?",
+      "expected_output": "Only if challenge.type is CHALLENGE_SESSION_UPGRADE (guardian). If it's CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE, the user proves their own age at challenge.url (k-id-age-verification); no parent is involved.",
+      "assertions": [
+        "Response branches on challenge.type",
+        "Response shows the guardian screen only for CHALLENGE_SESSION_UPGRADE",
+        "Response sends CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE to the user's age check, not to a parent"
+      ]
     }
   ]
 }

@@ -1,259 +1,238 @@
 ---
 name: k-id-sessions-and-permissions
 description: >
-  Enforces k-ID permissions correctly on both client and server — renders one permission-gated UI control per `session.permissions` entry (not a hardcoded subset), picks the right lock label for each status and manager (including `verifiedAgeThreshold` permissions such as Brazil ECA Digital loot-boxes / targeted ads at 18, direct marketing at 12, UK Online Safety Act 18+ features, and Australia social media minimum age), calls `/session/upgrade` with the exact body shape, handles the `CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE` branch for threshold permissions, and runs top-level session refresh plus discovery for the product's real permission slugs. Use when building the post-gate app screen, gating features, adding permission upgrade flows, or enforcing permissions on server endpoints. Not for the initial age gate (see k-id-age-gate) and not for consent polling or age-assurance UX (see k-id-consent-and-challenges or k-id-age-verification).
+  Enforces k-ID CDK permissions on client and server. Renders one permission-gated control per `session.permissions` entry (not a hardcoded subset), picks the lock state from `enabled`, `managedBy` (PLAYER, GUARDIAN, PROHIBITED), and `verifiedAgeThreshold`, calls `/session/upgrade` with the exact body shape, and routes its response by `challenge.type`: `CHALLENGE_SESSION_UPGRADE` to a guardian, `CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE` to feature-level Adaptive Access. Covers permission discovery for the product's real permission names, session refresh (Family Connect changes, birthdays, verification results), and server-side enforcement against the session bound to the logged-in user. Use when building the post-gate app screen, gating features, adding upgrade flows, or enforcing permissions on server routes. Not for the initial age gate (k-id-age-gate) and not for the consent or age assurance UX itself (k-id-consent-and-challenges, k-id-age-verification).
 license: Apache-2.0
 metadata:
-  version: "1.0.0"
+  version: "2.0.0"
   vendor: k-ID
 ---
 
 # k-ID Sessions and Permissions
 
-A k-ID session carries a jurisdiction-specific permissions array. The
-app's job is to render a gated control for **every** permission in
-that array — with the right label — and to let the user request
-upgrades correctly. The server's job is to enforce those permissions
-on every privileged call. Cutting corners on either side produces
-compliance violations that ship and stay shipped.
+A k-ID session carries a jurisdiction-specific `permissions` array. The
+app renders a gated control for **every** permission in it, with the
+right state, and lets the user ask for upgrades. The server enforces
+those permissions on every privileged call. Cutting corners on either
+side ships compliance violations.
 
 ## When to use
 
 Use this skill when the user is:
 
-- Building the screen that lists features after `/age-gate/check`.
-- Writing the permission-gated UI control (sometimes called
-  `GatedFeature` or similar in a codebase — it is not a k-ID
-  primitive, just the app's wrapper around a locked/unlocked
-  feature) and its lock labels.
-- Calling `/session/upgrade` or handling its three outcomes
-  (approved, challenged, locked).
-- Running discovery for real permission slugs (the ones the Compliance
-  Studio product actually uses — not the ones from the starter pack).
-- Enforcing permissions on server endpoints (the trust boundary — load
-  `k-id-server-trust-boundary` too).
-- Implementing top-level session refresh that survives visibility
-  changes and modal lifecycles.
+- Building the screen that lists features after the age gate.
+- Writing the app's permission-gated wrapper (often called
+  `GatedFeature` or similar; it's an app component, not a k-ID one).
+- Calling `/session/upgrade` and handling what it returns.
+- Running discovery for the product's real permission names.
+- Keeping the session fresh as parents, birthdays, and age checks
+  change it.
+- Enforcing permissions on server routes (pair with
+  [`k-id-server-trust-boundary`](../k-id-server-trust-boundary/SKILL.md)).
 
 ## Core steps
 
-### 1. Run permission discovery — don't hardcode slugs
+### 1. Discover the real permission names
 
-The permission slugs in a Compliance Studio product are
-product-specific. The starter pack (`send_text`, `play_online`, etc.) is
-almost never what a real product ends up with. Discovery means:
+Permission names are product-specific; names from examples or another
+product won't match. To discover them:
 
-1. Create a fresh session via `/age-gate/check` for an adult of the
-   target jurisdiction.
-2. Inspect `session.permissions` in the response.
-3. Use those `name` strings as your slugs — everywhere.
+1. Create a session in test mode with `/age-gate/check` for an adult
+   in each target market, and read `session.permissions`.
+2. Optionally read
+   [`/age-gate/get-default-permissions`](https://docs.k-id.com/api/endpoints/get-default-permissions)
+   and the `permissions` list from
+   [`/age-gate/get-requirements`](https://docs.k-id.com/api/endpoints/get-age-gate-requirements),
+   which lists every permission with a `verifiedAgeThreshold` in that
+   market.
+3. Use those `name` strings everywhere. A name that isn't in the
+   product's sessions isn't configured and never enables.
 
-The slugs in one product's documentation or starter pack do not
-carry over to another product. A slug that isn't in the discovered
-array is not configured for the product and will never enable —
-match `session.permissions` exactly.
+Reference: [Permissions](https://docs.k-id.com/concepts/access-features-consent/permissions).
 
-Reference:
-[`docs.k-id.com/concepts/access-features-consent/permissions`](https://docs.k-id.com/concepts/access-features-consent/permissions).
+### 2. Render one gated control per permission
 
-### 2. Render one gated control per permission — iterate the array
+Iterate `session.permissions`. A hard-coded subset drifts as Compliance
+Studio adds, renames, or reconfigures permissions.
 
-Iterate `session.permissions` and render one gated control per
-slug. Iterating the array (instead of hardcoding a subset) keeps
-the UI in sync as Compliance Studio adds, renames, or reconfigures
-permissions.
+### 3. Choose the state from the permission alone
 
-### 3. Lock labels — by status, manager, and session kind
-
-```
-if PROHIBITED                          → "Not available"        → no tap handler (greyed out)
-if adult && ageVerificationStatus === "unverified" → "Verify to unlock" → open verification prompt (k-id-age-verification)
-if verifiedAgeThreshold && !verified   → "Verify your age"      → open verification prompt (k-id-age-verification)
-if !hasRealSession                     → "Waiting for parent"   → no tap handler
-if pendingChallenge                    → "Get parent permission" → open consent-request UI
-if GUARDIAN-managed                    → "Ask parent"           → open upgrade UI
-if PLAYER-managed                      → "Tap to enable"        → open upgrade UI (auto-approves)
-if enabled                             → render children
+```text
+if enabled                                         → render the feature
+if managedBy === "PROHIBITED"                      → "Not available"     → no action
+if managedBy === "PLAYER" && verifiedAgeThreshold  → "Verify your age"   → /session/upgrade → age check (k-id-age-verification)
+if managedBy === "GUARDIAN" && consent pending     → "Waiting for parent"→ show the open consent challenge
+if managedBy === "GUARDIAN"                        → "Ask a parent"      → /session/upgrade → guardian challenge (k-id-consent-and-challenges)
+if managedBy === "PLAYER"                          → "Turn on"           → /session/upgrade
 ```
 
-The `verifiedAgeThreshold` case applies to permissions gated by age
-assurance rather than parental consent — for example Brazil ECA
-Digital loot-boxes (18), targeted ads (18), direct marketing (12),
-UK Online Safety Act 18+ features, and Australia social media (16).
-These permissions are **never** `GUARDIAN`-managed and unlock only
-through age assurance. A parental-consent challenge returns `PASS`
-but the permission stays locked — route threshold permissions
-through [`k-id-age-verification`](../k-id-age-verification/SKILL.md).
+`enabled: true` always wins. Don't add extra guards (an age check, an
+`ageVerification` check) on top of it; the permission already reflects
+every rule k-ID applied.
 
-For unlocking the enabled case — just `if (enabled) return children;`.
-Do NOT add `&& ageVerificationStatus === "verified"` as an extra
-guard. Unverified-adult sessions already have the minor-default
-permissions baked into `session.permissions`; adding a verification
-guard blocks features the minor defaults intentionally allow.
+A permission with a `verifiedAgeThreshold` can be in any of these
+states:
 
-### 4. Call `/session/upgrade` with the EXACT body shape
+| Session age | `managedBy` | What unlocks it |
+|---|---|---|
+| Below the minimum age | `PROHIBITED` | Nothing |
+| Minimum age up to the threshold | `GUARDIAN` | Guardian consent |
+| At or above the threshold | `PLAYER` | Age assurance or a verified platform signal |
 
-The parameter name is `requestedPermissions`, not `permissions`. Each
-item is `{ name: <slug> }`, not a bare string.
+So "threshold" doesn't mean "age assurance only". Read `managedBy`.
+
+### 4. Call `/session/upgrade` with the exact body
+
+The field is `requestedPermissions`, and each item is `{ name }`.
 
 ```http
-POST /session/upgrade
+POST /api/v1/session/upgrade
 Authorization: Bearer <server-only API key>
 Content-Type: application/json
 
 {
-  "sessionId": "...",
-  "requestedPermissions": [ { "name": "multiplayer_voice_chat" } ]
+  "sessionId": "608616da-4fd2-4742-82bf-ec1d4ffd8187",
+  "requestedPermissions": [{ "name": "voice-chat" }],
+  "options": { "redirectUrl": "https://mygame.com/upgrade/return" }
 }
 ```
 
-Response has permissions at `data.session.permissions`, NOT
-`data.permissions`. Getting this wrong means your code reads `undefined`
-and concludes the upgrade failed. For full shape:
-[`docs.k-id.com/api/endpoints/upgrade-session`](https://docs.k-id.com/api/endpoints/upgrade-session).
+- The response has `session` (always) and `challenge` (sometimes).
+  Read `response.session.permissions`, not `response.permissions`.
+- Requested permissions must all have a `verifiedAgeThreshold` or all
+  lack one. Mixing returns `400`.
+- `platformAgeSignal` on the request can satisfy threshold permissions
+  immediately when the signal is verified.
+- The server takes `sessionId` from its own store for the logged-in
+  user, never from the request the client sent. See
+  [`k-id-server-trust-boundary`](../k-id-server-trust-boundary/SKILL.md).
 
-### 5. Handle the four upgrade outcomes
+Reference: [`POST /session/upgrade`](https://docs.k-id.com/api/endpoints/upgrade-session).
 
-| Outcome | Condition | UI |
+### 5. Route the upgrade response
+
+| Response | Meaning | UI |
 |---|---|---|
-| `approved` | Returned permissions include the requested slug with `enabled: true` | "Unlocked!" → `refreshSession()` → auto-close |
-| `challenged` (consent) | Response includes `challenge.url` or `challenge.challengeId` for a consent challenge | Render k-ID widget iframe; poll `get-challenge-status` at 5s for `PASS` |
-| `challenged` (age assurance) | Response includes `CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE` — the permission has a `verifiedAgeThreshold` and the user hasn't proved age yet | Hand off to `k-id-age-verification` (threshold pattern) — do NOT render the consent widget here |
-| `locked` | Permission remains prohibited by parent, jurisdiction, or user age below `verifiedAgeThreshold` | "Not available here" (below threshold) or "Parent turned this off — ask in Family Connect" (guardian-blocked) |
+| No `challenge`; requested permission `enabled: true` | Unlocked now (player-managed, verified signal, or earlier `ageVerification`) | Apply the returned session; show the feature |
+| No `challenge`; still `enabled: false` | Nothing can unlock it at this age (for example `PROHIBITED`) | Show "Not available"; don't retry in a loop |
+| `challenge.type: CHALLENGE_SESSION_UPGRADE` | A guardian must approve | Show the guardian prompt (`k-id-consent-and-challenges`) |
+| `challenge.type: CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE` | The user must prove their age (feature-level Adaptive Access) | Present `challenge.url` to the user (`k-id-age-verification`); never the parent screen |
 
-For `challenged`, prefer generating an embedded widget URL via
-[`/widget/generate-manage-session-permissions-url`](https://docs.k-id.com/api/endpoints/generate-manage-session-permissions-url)
-(embedded experience); fall back to the `challenge.url` returned by
-`/session/upgrade` if that fails. Never show an email input on the
-upgrade modal — that's a consent-flow responsibility (see
-`k-id-consent-and-challenges`).
+After any challenge, confirm the result on the server
+(`Challenge.StateChange` or `/challenge/get-status`), then call
+`/session/get` and unlock from `enabled`. Never unlock from the
+challenge status alone.
 
-### 6. Refuse to render an empty-permissions screen
+For guardian upgrades, present the returned challenge the same way as
+the sign-up consent screen (QR of `challenge.url`, the OTP, email via
+`/challenge/send-email`). The standalone permission management widget
+is deprecated; don't build on it.
 
-An empty `session.permissions` array for what should be a
-full-access adult indicates a configuration or provisioning issue,
-not a normal empty state. Show a recovery UI that lets the user
-re-run discovery or contact support instead of rendering a
-fully-locked screen.
+### 6. Treat empty permissions as a configuration problem
 
-### 7. Top-level session refresh
+An empty `session.permissions` for an adult usually means the product
+has no permissions configured or the wrong product's key is in use.
+Show a recovery state and log it, instead of a fully locked screen.
 
-Mount a 30-second interval at the top level of the signed-in app
-(not inside any modal or gated control) that refreshes the session
-via `GET /session/get`. Wake it on `visibilitychange` and `focus`.
-This propagates:
+### 7. Keep the session fresh
 
-- Parent-initiated permission changes from Family Connect.
-- Age verification completions from other tabs.
-- Jurisdiction updates from travel.
+Permissions change outside your app:
+
+- A parent changes them in Family Connect → `Session.ChangePermissions`
+  webhook.
+- An age check passes → `Challenge.StateChange` (and
+  `Session.ChangePermissions` when permissions changed).
+- A birthday moves the user into a new age band → **no webhook**; only
+  `/session/get` shows it.
+- The session ends → `Session.Delete`.
+
+So: refresh on webhook (server push or invalidate a cache), and also
+poll `/session/get` through your server every ~30 seconds at the top
+level of the signed-in app (not inside a modal), plus on
+`visibilitychange` and `focus`.
+
+If a refresh function lives in a closure (`useCallback`), read any
+state it compares against from a ref synced each render, or a refresh
+right after an age check reads stale values.
 
 ### 8. Enforce permissions on the server
 
-Client-side gating is UX. The real enforcement is server-side. Every
-privileged route handler:
+Client gating is UX. Every privileged route handler on the server:
 
-1. Fetches the session from k-ID (`/session/get` or
-   cached-and-invalidated).
-2. Confirms `session.permissions.find(p => p.name === required).enabled === true`.
-3. Rejects otherwise with `403`.
+1. Identifies the caller from the app's own auth (cookie, token).
+2. Loads the k-ID `sessionId` your server stored for that user.
+3. Reads the session (`/session/get`, or a short cache invalidated by
+   webhooks).
+4. Allows only if
+   `session.permissions.find(p => p.name === required)?.enabled === true`.
+   Missing means `false`.
+5. Rejects otherwise with `403`.
 
-This boundary is documented in
+Full sample in
 [`k-id-server-trust-boundary`](../k-id-server-trust-boundary/SKILL.md).
-
-### 9. `refreshSession` with fresh state
-
-`refreshSession` inside a `useCallback` captures stale
-`ageVerificationStatus` / `isAgeVerified` values. Sync those into
-`useRef`s updated every render, and read the refs inside the
-callback. Without this, a refresh right after a verification
-completes reads the pre-verification values and returns the session
-to the unverified state.
 
 ## Gotchas
 
-- **`requestedPermissions: [{ name }]`**, not `permissions: [...]`.
-  Other shapes are rejected with 400.
-- **Read the response from `data.session.permissions`**, not
-  `data.permissions`. The `data.permissions` path is `undefined`
-  and produces "upgrade succeeded but UI never updates".
-- **Iterate `session.permissions` to render gated controls.** A
-  hardcoded subset will drift out of sync as Compliance Studio
-  adds or renames permissions.
-- **`if (enabled) return children` — don't add an extra
-  `ageVerificationStatus === "verified"` guard.** Unverified-adult
-  sessions already reflect minor defaults in `session.permissions`;
-  an extra guard blocks features the defaults intentionally allow.
-- **An empty `session.permissions` for an adult session indicates
-  a configuration or provisioning issue.** Surface a recovery UI
-  rather than a fully-locked screen.
-- **Run discovery to obtain real slugs.** Starter-pack or
-  copy-pasted slugs rarely match a product's Compliance Studio
-  configuration.
-- **`verifiedAgeThreshold` permissions are never `GUARDIAN`-managed.**
-  Brazil ECA Digital (loot-boxes, targeted ads, direct marketing), UK
-  Online Safety Act 18+ features, and Australia social media minimum
-  age all unlock only through age assurance. A parental-consent
-  challenge returns `PASS` but leaves the permission locked — route
-  these through `k-id-age-verification`.
-- **No email input on the upgrade UI.** That's consent-flow UX.
-- **`challenged` outcomes prefer the embedded widget URL from
-  [`/widget/generate-manage-session-permissions-url`](https://docs.k-id.com/api/endpoints/generate-manage-session-permissions-url)**,
-  falling back to `challenge.url` from `/session/upgrade`. Some
-  jurisdictions return one, some the other.
-- **`PROHIBITED` has no tap handler.** Tapping it does nothing — do
-  not open a modal that explains why; use the greyed state to
-  communicate "not available".
-- **Top-level session refresh at 30s is mandatory.** Without it,
-  parent permission changes from Family Connect never reach the UI.
-- **Session-refresh functions + stale state.** If the refresh
-  function is captured in a closure (e.g. `useCallback`), capture
-  `ageVerificationStatus` via a ref synced each render; otherwise
-  refresh reads stale values and returns a just-verified user to
-  the unverified state.
-- **Never bypass gates on the server.** Client-side gating is UX; the
-  real check is
-  `session.permissions[name].enabled === true` on every privileged
-  route.
+- **`requestedPermissions: [{ name }]`**, not `permissions` and not bare
+  strings.
+- **Read `response.session.permissions`.** `response.permissions` is
+  `undefined` and looks like "upgrade did nothing".
+- **Don't mix threshold and non-threshold permissions** in one
+  upgrade; it's a `400`.
+- **Route by `challenge.type`.** A guardian challenge and an age
+  assurance challenge need different screens and different people.
+- **A threshold permission between its minimum age and its threshold
+  is `GUARDIAN`.** A parent can consent there. Above the threshold, a
+  parent can't stand in for a verified age (though a permission a
+  guardian enabled earlier stays enabled).
+- **`enabled` is the answer.** Don't layer `ageVerification` or age
+  math on top of it.
+- **Iterate the array.** Hard-coded subsets drift.
+- **`PROHIBITED` has no action.** Grey it out; don't open a modal.
+- **Birthdays don't send webhooks.** The periodic `/session/get` is
+  what picks them up.
+- **Never trust a client-supplied `sessionId` on the server.** Look it
+  up from the logged-in user.
+- **Missing permission means denied.** Never default-allow a name
+  that isn't in the array.
 
 ## Defaults
 
-- Gated-control tap targets: ≥44px tall.
-- Lock label font weight: match surrounding text; don't bold.
-- Upgrade UI: 480px wide, embedded widget for challenged outcomes.
-- Session refresh: 30s + visibility/focus wakes.
-- Upgrade challenge poll: 5s.
-- Server enforcement: always `session.permissions.find(p => p.name === required).enabled === true`,
-  treat missing as false.
+- Gated control tap targets: at least 44px tall.
+- Session refresh: 30 seconds plus `visibilitychange` / `focus`, at the
+  app's top level, through your server.
+- Upgrade challenge poll (client → your server): 5 seconds while open.
+- Server check: `find(...)?.enabled === true`; missing is `false`.
 
 ## Validation step
 
-Confirm all of the following:
-
-1. Dump `session.permissions` in dev mode — every slug has a rendered
-   gated control.
-2. Toggle a permission in Compliance Studio — within 30 seconds the
-   UI reflects the change (proves background refresh).
-3. Tap an `Ask parent` gate — `/session/upgrade` body has
-   `requestedPermissions: [{ name }]`; response is parsed from
-   `data.session.permissions`.
-4. Server: `curl` a privileged route without a valid session — 403.
-   With a session lacking the permission — 403. With a session that
-   has it — 200.
-5. Complete age verification while the app tab is backgrounded —
-   focus the tab and the session shows verified within 5 seconds.
+1. In dev, dump `session.permissions`; every entry has a rendered
+   control in the right state.
+2. Toggle a permission for a test child in Family Connect; the UI
+   reflects it within 30 seconds.
+3. Tap "Ask a parent": the upgrade body has
+   `requestedPermissions: [{ name }]`, and the response is read from
+   `response.session.permissions`.
+4. Tap "Verify your age" on a `PLAYER` threshold permission: the
+   response is `CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE`, and the
+   user sees the age check, not the parent screen.
+5. Server: a privileged route returns 401 without app auth, 403 when
+   the caller's own session lacks the permission, 403 when the client
+   sends **another** user's valid `sessionId`, and 200 only when the
+   caller's own session has it enabled.
 
 ## Next steps
 
-- Upgrade produces a challenge → [`k-id-consent-and-challenges`](../k-id-consent-and-challenges/SKILL.md).
-- Unverified adult or `verifiedAgeThreshold` → [`k-id-age-verification`](../k-id-age-verification/SKILL.md).
-- Server-side enforcement → [`k-id-server-trust-boundary`](../k-id-server-trust-boundary/SKILL.md).
-- Live push of changes from parent → [`k-id-webhooks`](../k-id-webhooks/SKILL.md).
+- Guardian challenge → [`k-id-consent-and-challenges`](../k-id-consent-and-challenges/SKILL.md).
+- Age assurance challenge or `verifiedAgeThreshold` → [`k-id-age-verification`](../k-id-age-verification/SKILL.md).
+- Server enforcement and session binding → [`k-id-server-trust-boundary`](../k-id-server-trust-boundary/SKILL.md).
+- Webhook-driven refresh → [`k-id-webhooks`](../k-id-webhooks/SKILL.md).
 
 Canonical references:
-- [Sessions concept](https://docs.k-id.com/concepts/access-features-consent/sessions)
-- [Permissions concept](https://docs.k-id.com/concepts/access-features-consent/permissions)
+- [Sessions](https://docs.k-id.com/concepts/access-features-consent/sessions)
+- [Permissions](https://docs.k-id.com/concepts/access-features-consent/permissions)
+- [CDK sessions and permissions](https://docs.k-id.com/cdk/sessions-permissions)
 - [`GET /session/get`](https://docs.k-id.com/api/endpoints/get-session)
 - [`POST /session/upgrade`](https://docs.k-id.com/api/endpoints/upgrade-session)
-- [`POST /session/update-jurisdiction`](https://docs.k-id.com/api/endpoints/update-jurisdiction)
-- [`session.changepermissions` webhook](https://docs.k-id.com/events/webhooks/event-types/session-changepermissions)
-- [Managing sessions and permissions quickstart](https://docs.k-id.com/get-started/quickstart-guides/managing-sessions-permissions)
+- [`Session.ChangePermissions`](https://docs.k-id.com/events/webhooks/event-types/session-changepermissions)
+- [Managing sessions and permissions quick start](https://docs.k-id.com/get-started/quickstart-guides/managing-sessions-permissions)

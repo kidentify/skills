@@ -1,6 +1,6 @@
 {
   "skill_name": "k-id-server-trust-boundary",
-  "description_version": "1.0.0",
+  "description_version": "2.0.0",
   "runs_per_query": 3,
   "threshold": {
     "positive_trigger_rate": 0.5,

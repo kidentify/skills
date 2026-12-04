@@ -1,5 +1,11 @@
 # pp-tunas-risk-assessment — release notes
 
+## 1.0.3
+
+- The k-ID enforcement map names Adaptive Access, the CDK's age assurance, where it
+  named AgeKit+. Product-level checks run at the age gate and feature-level checks
+  run through `verifiedAgeThreshold` and `/session/upgrade`.
+
 ## 1.0.2
 
 - The catalog follows Kepmen 219/2026, which amends Appendix II of Kepmen 142/2026.

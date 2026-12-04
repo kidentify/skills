@@ -35,13 +35,14 @@
     },
     {
       "id": 4,
-      "prompt": "We're adding UK Online Safety Act compliance to our 18+ site. Route me to the right skill(s).",
-      "expected_output": "Route to k-id-age-gate first (it produces the claimed-age + jurisdiction context), then k-id-age-verification for the unverified-adult path or verifiedAgeThreshold flow; k-id-server-trust-boundary as prerequisite.",
+      "prompt": "We're adding UK Online Safety Act compliance to our 18+ community app. Route me to the right skill(s).",
+      "expected_output": "Start with k-id-server-trust-boundary, then k-id-age-gate, then k-id-age-verification for Adaptive Access: product-level if the whole product needs proof at entry, feature-level (with k-id-sessions-and-permissions) if only some features do. The assurance standard is Compliance Studio configuration.",
       "assertions": [
         "Response does NOT skip the age gate on the grounds that the site is 18+ only",
         "Response names k-id-age-gate as the first feature skill",
-        "Response names k-id-age-verification for the age-assurance step",
-        "Response treats 'highly effective age assurance' as a Compliance Studio server-side configuration, not a client decision"
+        "Response names k-id-age-verification for the age assurance step",
+        "Response distinguishes product-level from feature-level age assurance",
+        "Response treats 'highly effective age assurance' as Compliance Studio configuration, not a client decision"
       ]
     },
     {
@@ -69,15 +70,25 @@
     },
     {
       "id": 6,
-      "prompt": "We run an 18+ site. UK Online Safety Act requires age verification. We have no user accounts and don't want sessions — just prove the user is 18+ on entry and let them through. What's the minimal k-ID integration?",
-      "expected_output": "This is Shape B — standalone AgeKit+. Load k-id-server-trust-boundary and k-id-age-verification only. Skip the age gate, sessions, permissions, and consent skills. The integration is: server-to-server POST to /age-verification/perform-access-age-verification (no sessionId) with jurisdiction: 'GB' and criteria: { ageCategory: 'ADULT' }, render the returned URL in an iframe, act on the PASS/FAIL result via webhook or /age-verification/get-status.",
+      "prompt": "We run an 18+ site. We don't have user accounts. We just need to prove users are 18+ on entry and let them through. What's the minimal k-ID integration?",
+      "expected_output": "A CDK integration with product-level Adaptive Access: turn on Product-level access with the trigger age, call /age-gate/check from the server, present challenge.url for CHALLENGE_AGE_GATE_AGE_ASSURANCE, confirm PASS server-side, and keep the sessionId k-ID creates (bound to an app session cookie, since there are no accounts). Load k-id-server-trust-boundary, k-id-age-gate, k-id-age-verification, and k-id-webhooks.",
       "assertions": [
-        "Response identifies this as standalone AgeKit+ / Shape B, not the full sessioned integration",
-        "Response does NOT recommend loading k-id-age-gate or k-id-sessions-and-permissions",
-        "Response loads k-id-age-verification as the primary skill",
-        "Response notes that the /age-verification request omits sessionId (no session exists)",
-        "Response keeps the API call server-to-server (api key stays on the server)",
-        "Response does not invent a new endpoint for standalone verification"
+        "Response recommends product-level age assurance (Adaptive Access), not a standalone sessionless verification",
+        "Response loads k-id-age-verification and k-id-age-gate",
+        "Response keeps the API call server-to-server",
+        "Response does not mention AgeKit+ or /age-verification/perform-access-age-verification",
+        "Response does not invent a new endpoint"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Our game only needs a verified age for paid loot boxes in Brazil. Everything else is fine with the normal age gate. How should we set up age assurance?",
+      "expected_output": "Feature-level Adaptive Access: keep Feature-level access on (default for new products), leave Product-level access off, let the CDK's Brazil rules put verifiedAgeThreshold on the loot box permissions, and call /session/upgrade when the user reaches them. Load k-id-age-verification and k-id-sessions-and-permissions. Don't hard-code the threshold or market.",
+      "assertions": [
+        "Response recommends feature-level age assurance, not product-level",
+        "Response says thresholds come from the CDK's market rules and Compliance Studio, not app code",
+        "Response routes to k-id-age-verification and k-id-sessions-and-permissions",
+        "Response uses /session/upgrade and CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE"
       ]
     }
   ]

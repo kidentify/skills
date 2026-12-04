@@ -3,96 +3,94 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "Our adult users come back from /age-gate/check as 'unverified'. Build an in-app verification prompt and iframe modal to let them verify.",
-      "expected_output": "A verification prompt that opens an iframe modal (not a new tab) containing the verification URL; URL fetched on demand; polling plus wake triggers; idempotent success handler.",
+      "prompt": "Our product is adults-only. We turned on Product-level access in Compliance Studio and now /age-gate/check returns a CHALLENGE with type CHALLENGE_AGE_GATE_AGE_ASSURANCE and no session. What do we do?",
+      "expected_output": "Store the challengeId server-side, present challenge.url to the user (iframe with the camera/payment/WebAuthn allow list, or a system browser with options.playerAgeAssurance.redirectUrl on mobile), use the Verification.Result DOM message only to close the iframe, confirm the outcome server-side via Challenge.StateChange or /challenge/get-status, take the sessionId from the PASS result (no Session.Created webhook fires), then call /session/get and render from permissions.",
       "assertions": [
-        "The verification URL is fetched on-demand when the modal opens, not prefetched at parent mount",
-        "The verification URL is rendered in an iframe inside a modal, not via window.open or target=_blank",
-        "verifyId is stored with useState (or equivalent reactive state), not useRef",
-        "Polling runs while the modal is open and wakes on visibilitychange and focus",
-        "Success handler is idempotent (guarded by a resolvedRef or equivalent)",
-        "Modal is closed BEFORE the session is refreshed",
-        "Session update is a single call path (not a local state clear followed by a refreshSession)"
+        "Response says no session exists until the user passes and k-ID creates it",
+        "Response presents challenge.url to the user, not the parental-consent screen (no OTP for this challenge type)",
+        "Response confirms the result server-side with Challenge.StateChange or /challenge/get-status, not from the DOM message or redirect",
+        "Response reads the new sessionId from the PASS result rather than waiting for a Session.Created webhook",
+        "Response calls /session/get after the pass and unlocks from permissions",
+        "Response does not call /age-verification/perform-access-age-verification"
       ]
     },
     {
       "id": 2,
-      "prompt": "Calling /age-verification/perform-access-age-verification keeps returning 400. Why?",
-      "expected_output": "Body likely has top-level age or ageCategory; should be nested under criteria: { ageCategory: 'ADULT' }.",
+      "prompt": "We're launching in Brazil. A permission in session.permissions has verifiedAgeThreshold: 18, managedBy: PLAYER, enabled: false. How do I gate the UI and unlock it?",
+      "expected_output": "Show the feature with a 'Verify your age' lock; on tap the server calls /session/upgrade with requestedPermissions: [{ name }]; if the response has no challenge, apply the returned session; if it returns CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE, present challenge.url to the user; confirm PASS server-side; call /session/get and unlock only if the permission is enabled. ageVerification on the session makes later upgrades at the same or lower threshold skip the check.",
       "assertions": [
-        "Response identifies the nested criteria.ageCategory body shape as the fix",
-        "Response notes top-level age fields are rejected with 400 in every pattern",
-        "Response links or references the endpoint's docs.k-id.com page"
+        "Response calls /session/upgrade with requestedPermissions: [{ name }]",
+        "Response handles the no-challenge case (verified platform signal or existing ageVerification) by applying the returned session",
+        "Response handles CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE by showing the check to the user, not the parental-consent UI",
+        "Response unlocks from the permission's enabled value after /session/get, not from the challenge status alone",
+        "Response does not hard-code the threshold or the market"
       ]
     },
     {
       "id": 3,
-      "prompt": "Our user verified age in a new tab but our app never unlocked.",
-      "expected_output": "Diagnosis prescribes the three-strategy return-path detection: server poll + BroadcastChannel + visibility wake, run in parallel.",
+      "prompt": "A 15-year-old in our app taps a feature whose permission has verifiedAgeThreshold: 18 and managedBy: GUARDIAN. Should we start age assurance?",
+      "expected_output": "No. Between the permission's minimum age and its threshold the permission is guardian-managed: /session/upgrade returns CHALLENGE_SESSION_UPGRADE for a trusted adult, and the parental-consent flow applies. Age assurance applies only at or above the threshold (managedBy: PLAYER).",
       "assertions": [
-        "Response proposes at least server polling AND visibility-wake",
-        "Response mentions BroadcastChannel or a cross-tab detection mechanism",
-        "Response notes postMessage is a hint, not authoritative",
-        "Response explains why window.open is fragile on iOS Safari"
+        "Response says a parent or guardian can consent for this permission at this age",
+        "Response expects CHALLENGE_SESSION_UPGRADE (guardian), not CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE",
+        "Response routes the user to the parental-consent flow",
+        "Response does not claim that verifiedAgeThreshold permissions are never guardian-managed"
       ]
     },
     {
       "id": 4,
-      "prompt": "We're launching in Brazil. The ECA Digital rules require age 18 for loot-boxes. A permission in session.permissions has verifiedAgeThreshold: 18 and enabled: false. How do I gate the UI and unlock it?",
-      "expected_output": "Render the loot-box feature with a 'Verify your age' lock; on tap call /session/upgrade for that permission; handle CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE by opening the iframe verification modal; on success, refresh the session and unlock.",
+      "prompt": "Our user finished the k-ID age check in a new tab but our app never unlocked the feature.",
+      "expected_output": "Results are confirmed server-side (Challenge.StateChange webhook or /challenge/get-status with challengeId). The client polls its own server while the check is open, wakes on visibilitychange and focus, and treats the DOM message or redirect as a close signal only. An idempotency guard closes the modal and does one /session/get. Avoid window.open on the web; use an iframe with the allow list.",
       "assertions": [
-        "Response distinguishes verifiedAgeThreshold from GUARDIAN-managed permissions",
-        "Response handles CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE specifically (not the generic consent widget)",
-        "Response routes to the age-verification iframe modal, not the parental-consent modal",
-        "Response refreshes the session after successful verification",
-        "Response notes the permission can never be unlocked through parental consent"
+        "Response confirms the result server-side, not from the DOM message or redirect parameters",
+        "Response proposes polling plus a visibilitychange / focus wake",
+        "Response uses /challenge/get-status with challengeId (not /age-verification/get-status)",
+        "Response recommends an iframe (or system browser on mobile) over window.open",
+        "Response refreshes the session with a single /session/get after the pass"
       ]
     },
     {
       "id": 5,
-      "prompt": "UK Online Safety Act requires 'highly effective age assurance' for our 18+ site. We have user accounts and permissions per feature (restricted messaging, restricted social feed, etc). Integrate k-ID.",
-      "expected_output": "Full sessioned integration: age gate first, then either the unverified-adult verification path (if the adult site requires proving adult status before any feature) or the per-permission threshold path (if individual adult features have their own thresholds). Method selection happens server-side based on Compliance Studio jurisdiction settings; no client-side filtering of verification methods.",
+      "prompt": "UK Online Safety Act requires 'highly effective age assurance' for some features in our community app (restricted messaging, adult content area). Integrate k-ID.",
+      "expected_output": "CDK integration with feature-level Adaptive Access: age gate first, Feature-level access on in Compliance Studio, protected features gated on permissions with verifiedAgeThreshold, /session/upgrade when the user reaches them, CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE handled by presenting challenge.url, results confirmed server-side. Methods and the assurance standard come from Compliance Studio, not client code. Product-level access only if the whole product is adults-only.",
       "assertions": [
-        "Response starts with the age gate (not age verification)",
-        "Response uses Pattern 2 (unverified adult) OR Pattern 3 (threshold), not standalone AgeKit+, because the product has sessioned features",
-        "Response does NOT hardcode a specific verification method (facial age estimation, ID doc, etc.)",
-        "Response notes that 'highly effective age assurance' is a Compliance Studio server-side setting, not a client flag",
-        "Response references docs.k-id.com for endpoint shapes rather than inventing them"
+        "Response starts with the age gate",
+        "Response uses feature-level age assurance (/session/upgrade, verifiedAgeThreshold) for the protected features",
+        "Response does NOT hard-code a verification method or filter methods client-side",
+        "Response treats the assurance standard as Compliance Studio configuration, not a client flag",
+        "Response does not recommend a standalone, sessionless verification call"
       ]
     },
     {
       "id": 6,
-      "prompt": "We have a simple 18+ site, no accounts, no persistent user state — just need to prove the user is 18+ once on entry. Integrate k-ID with the minimum code.",
-      "expected_output": "Standalone AgeKit+ (Pattern 1). Server-to-server call to /age-verification/perform-access-age-verification with { jurisdiction, criteria: { ageCategory: 'ADULT' } } and NO sessionId. Render url in an iframe. Act on PASS/FAIL via webhook or /age-verification/get-status?id=<id>. No age gate, no session, no permissions.",
+      "prompt": "We run a simple 18+ site and just want to check users are 18+ once on entry. What's the minimal k-ID integration?",
+      "expected_output": "Use product-level Adaptive Access in the CDK: turn on Product-level access with the trigger age, call /age-gate/check from the server, handle CHALLENGE_AGE_GATE_AGE_ASSURANCE by presenting challenge.url, confirm PASS server-side, store the sessionId k-ID creates. Users below the trigger age don't verify. No standalone verification endpoint.",
       "assertions": [
-        "Response identifies this as Pattern 1 / standalone AgeKit+",
-        "Response does NOT include a sessionId in the request body",
-        "Response does NOT stand up an age gate, a session, or a permission-management UI",
-        "Response keeps the create-verification call server-side (api key protected)",
-        "Response shows reading the result via webhook OR /age-verification/get-status (not just postMessage)",
-        "Response does not invent a new endpoint; uses /age-verification/perform-access-age-verification"
+        "Response recommends product-level age assurance (Product-level access in Compliance Studio)",
+        "Response uses /age-gate/check and CHALLENGE_AGE_GATE_AGE_ASSURANCE",
+        "Response does not call /age-verification/perform-access-age-verification or mention AgeKit+",
+        "Response keeps all k-ID calls server-to-server"
       ]
     },
     {
       "id": 7,
-      "prompt": "A user abandoned our AgeKit+ verification flow yesterday and is back now trying again. What should our code do?",
-      "expected_output": "Check /age-verification/get-status?id=<id> first. If the previous verification is still valid (not expired — URLs are valid for 2 weeks), reuse it. If get-status returns 400 with INVALID_INPUT the verification is expired — create a new one by calling /age-verification/perform-access-age-verification again.",
+      "prompt": "We request two threshold permissions in one /session/upgrade call, a 16+ one and an 18+ one. A user's ID shows they're 17 and neither unlocked. Is that a bug?",
+      "expected_output": "Expected: the check is judged at the highest requested age, so either every requested permission unlocks or none does. To let the 16+ feature unlock on its own, request it in a separate /session/upgrade call. Always read each permission's enabled value afterward.",
       "assertions": [
-        "Response checks status of the prior verification before creating a new one",
-        "Response mentions the 2-week URL validity window",
-        "Response handles INVALID_INPUT by creating a fresh verification, not by retrying the old URL",
-        "Response does not suggest client-side rebuilding of the verification URL"
+        "Response explains the combined check is judged at the highest requested age",
+        "Response recommends requesting the lower-threshold permission in a separate call",
+        "Response says to read each permission's enabled value rather than the challenge status"
       ]
     },
     {
       "id": 8,
-      "prompt": "We sell alcohol online with guest checkout, no accounts. Buyers must be 21+ in the US, 20+ in Japan, and 19+ in South Korea. Show the k-ID request body for the US check.",
-      "expected_output": "Standalone AgeKit+ (Pattern 1). Server-side POST to /age-verification/perform-access-age-verification with { jurisdiction: 'US', criteria: { age: 21 } } and no sessionId; per-country thresholds go in criteria.age (20 for JP, 19 for KR).",
+      "prompt": "A user entered age 10 by mistake, so a 13+ feature is PROHIBITED on their session. They're actually 20. How do we fix it?",
+      "expected_output": "/session/upgrade can't fix a PROHIBITED permission. For a player-managed session (or guardian-managed with no approver yet): run /age-verification/perform-age-appeal, keep the session until it passes, then delete the old session with /session/delete and call /age-gate/check with only a k-id platform signal carrying the verificationId (no age or dateOfBirth).",
       "assertions": [
-        "Request body puts the numeric threshold in criteria.age (e.g. criteria: { age: 21 })",
-        "Response does NOT use minimumAge anywhere in the request body",
-        "Response does NOT use ageCategory: 'ADULT' as a substitute for the 21 threshold",
-        "Response does NOT include a sessionId in the request body"
+        "Response says /session/upgrade can't unlock a PROHIBITED permission",
+        "Response uses /age-verification/perform-age-appeal",
+        "Response keeps the existing session until the appeal passes",
+        "Response re-runs /age-gate/check with a k-id platformAgeSignal and the verificationId, without the earlier age or dateOfBirth"
       ]
     }
   ]

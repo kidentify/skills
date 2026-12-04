@@ -4,15 +4,15 @@
     {
       "id": 1,
       "prompt": "Build the post–age-gate screen. Render a gated control for each permission in the session and wire up /session/upgrade.",
-      "expected_output": "The screen iterates session.permissions; each gated control picks labels by status + manager + session kind; /session/upgrade uses requestedPermissions: [{ name }] and reads data.session.permissions; the app runs a top-level 30s session refresh with visibility/focus wakes.",
+      "expected_output": "Iterate session.permissions; pick each control's state from enabled, managedBy, and verifiedAgeThreshold; call /session/upgrade with requestedPermissions: [{ name }] from the server; read response.session.permissions; route challenges by challenge.type; refresh the session every 30s at the top level with visibility/focus wakes.",
       "assertions": [
-        "The screen iterates session.permissions and renders one gated control per slug (not a hardcoded subset)",
-        "/session/upgrade request body uses requestedPermissions (not permissions) with items of shape { name }",
-        "/session/upgrade response is read from data.session.permissions (not data.permissions)",
-        "Lock labels are branched by status and manager correctly (PROHIBITED, GUARDIAN, PLAYER, unverified-adult, pendingChallenge)",
-        "A 30-second session refresh loop is mounted at the top level of the signed-in app and wakes on visibilitychange and focus",
-        "Response does not add an extra ageVerificationStatus guard to the enabled branch of the gated control",
-        "Empty session.permissions is treated as a structural error, not an empty state"
+        "The screen iterates session.permissions and renders one gated control per permission (not a hardcoded subset)",
+        "/session/upgrade request body uses requestedPermissions with items of shape { name }",
+        "/session/upgrade response is read from session.permissions on the response (not a top-level permissions field)",
+        "Control states branch on enabled, managedBy (PROHIBITED, GUARDIAN, PLAYER), and verifiedAgeThreshold",
+        "Upgrade challenges are routed by challenge.type (CHALLENGE_SESSION_UPGRADE vs CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE)",
+        "A 30-second session refresh is mounted at the app's top level and wakes on visibilitychange and focus",
+        "Response does not reference an ageVerificationStatus field"
       ]
     },
     {
@@ -37,13 +37,25 @@
     },
     {
       "id": 4,
-      "prompt": "A permission in session.permissions has verifiedAgeThreshold: 18, managedBy: PLAYER, enabled: false. The user is verified adult in the session. When they tap the feature, what should happen?",
-      "expected_output": "Call /session/upgrade with that permission; if response returns CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE open the age-assurance iframe modal (k-id-age-verification); on success refresh session. Do NOT route to the parental-consent UI.",
+      "prompt": "A permission in session.permissions has verifiedAgeThreshold: 18, managedBy: PLAYER, enabled: false. When the user taps the feature, what should happen?",
+      "expected_output": "The server calls /session/upgrade for that permission. No challenge: apply the returned session. CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE: present challenge.url to the user (k-id-age-verification), confirm PASS server-side, then /session/get and unlock from enabled. Not the parental-consent UI: at or above the threshold only age assurance or a verified platform signal unlocks it.",
       "assertions": [
         "Response does NOT open the parental-consent UI",
-        "Response routes to the age-verification / age-assurance iframe modal",
-        "Response handles CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE explicitly",
-        "Response explains that verifiedAgeThreshold permissions are never GUARDIAN-managed"
+        "Response routes CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE to the age assurance check",
+        "Response handles the no-challenge response",
+        "Response unlocks from enabled after /session/get",
+        "Response notes the same permission would be GUARDIAN-managed for a user between its minimum age and the threshold"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Write the server check for our /api/voice/join route so only users with the voice-chat permission can join. The client sends its k-ID sessionId in the request body.",
+      "expected_output": "Ignore the sessionId in the body. Authenticate the caller with the app's own auth, load the k-ID sessionId the server stored for that user, read the session, and allow only if the voice-chat permission is enabled; missing means denied (403).",
+      "assertions": [
+        "Response does not use a sessionId from the request body, query, or headers to authorize",
+        "Response looks up the k-ID session bound to the authenticated app user",
+        "Response checks permissions.find(p => p.name === 'voice-chat')?.enabled === true, treating missing as false",
+        "Response returns 401 without app auth and 403 without the permission"
       ]
     }
   ]
